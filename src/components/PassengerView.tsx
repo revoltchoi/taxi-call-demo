@@ -197,7 +197,7 @@ export function PassengerView() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-bold text-slate-900">주변 기사를 찾고 있습니다</p>
               <p className="text-[11px] text-slate-500">
-                남은 시간 {Math.max(0, Math.ceil(remainingMatchMs / 1000))}초 / 30초
+                남은 시간 {Math.min(30, Math.max(0, Math.ceil(remainingMatchMs / 1000)))}초 / 30초
               </p>
             </div>
             <Spinner />

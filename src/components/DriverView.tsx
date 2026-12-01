@@ -205,8 +205,8 @@ export function DriverView() {
 
       {state.phase !== 'IDLE' && <StepBar phase={state.phase} />}
 
-      {/* 운행 진행 */}
-      {trip && trip.status !== 'REQUESTING' && (
+      {/* 운행 진행 (배차·운행·완료) */}
+      {trip && (trip.status === 'MATCHED' || trip.status === 'IN_PROGRESS' || trip.status === 'COMPLETED') && (
         <Card
           title="진행 중인 운행"
           right={
