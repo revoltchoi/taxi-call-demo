@@ -95,6 +95,13 @@ export const PASSENGER: User = {
   phone: '010-2851-9869',
 };
 
+/** 데모용 다른 단골 손님 B — 기사님이 A와 운행 중일 때 B 화면이 어떻게 보이는지 확인용 */
+export const PASSENGER_B: User = {
+  id: 'usr-passenger-2',
+  role: 'PASSENGER',
+  name: '단골 손님 B',
+};
+
 /** 기사 데모 프로필 — 봉기 님의 실제 차량 설정을 그대로 사용 */
 export const DEFAULT_DRIVER: User & { vehicle: NonNullable<User['vehicle']> } = {
   id: 'drv-me',
@@ -130,6 +137,48 @@ export const DEFAULT_DRIVER_LOCATION: Place = {
 };
 
 export const DRIVER_DISTANCE_PRESETS = [1, 3, 4.9, 5.2, 8] as const;
+
+/** 기사 화면에서 바로 고를 수 있는 빠른 거리 (5km 경계 안팎 테스트) */
+export const DRIVER_QUICK_DISTANCES = [1.2, 4.8, 6.5] as const;
+
+/** 기사 현재 위치 프리셋 — 기사 화면에서 바로 선택 */
+export const DRIVER_LOCATION_PRESETS: Place[] = [
+  {
+    id: 'drv-preset-wirye',
+    name: '위례 스타필드 인근',
+    address: '경기 하남시 위례동',
+    location: { lat: 37.4746, lng: 127.1498 },
+    source: 'preset',
+  },
+  {
+    id: 'drv-preset-bokjeong',
+    name: '복정역 인근',
+    address: '경기 성남시 수정구 복정동',
+    location: { lat: 37.4701, lng: 127.1267 },
+    source: 'preset',
+  },
+  {
+    id: 'drv-preset-jamsil',
+    name: '잠실역 인근',
+    address: '서울 송파구 올림픽로',
+    location: { lat: 37.5133, lng: 127.1002 },
+    source: 'preset',
+  },
+  {
+    id: 'drv-preset-gangnam',
+    name: '강남역 인근',
+    address: '서울 강남구 서초대로',
+    location: { lat: 37.498, lng: 127.0277 },
+    source: 'preset',
+  },
+  {
+    id: 'drv-preset-pangyo',
+    name: '판교역 인근',
+    address: '경기 성남시 분당구 판교역로',
+    location: { lat: 37.3947, lng: 127.1112 },
+    source: 'preset',
+  },
+];
 
 /** 검색어 → 도착지 후보. 프리셋에 없으면 직접 입력 좌표를 만들어 줍니다. */
 export function searchDestinations(query: string): Place[] {

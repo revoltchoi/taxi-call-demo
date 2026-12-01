@@ -11,6 +11,7 @@ import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
 import { estimateFare } from '../lib/fare';
 import {
   DESTINATION_PRESETS,
+  PASSENGER_B,
   PASSENGER_LOCATION_PRESETS,
   makeCustomDestination,
 } from '../data/places';
@@ -204,16 +205,82 @@ export function PassengerView() {
   };
 
   const geoLabel = GEO_LABEL[geo.status] ?? GEO_LABEL.idle;
+  const isB = state.activePassenger === 'B';
+  const activeUser = isB ? PASSENGER_B : state.passenger;
+  const otherTripRunning =
+    Boolean(trip) &&
+    trip!.passenger.id !== activeUser.id &&
+    (state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS');
+  const tripIsMine = !trip || trip.passenger.id === activeUser.id;
+  const driverBusy = state.driver.status !== 'AVAILABLE';
+  const callBlocked = otherTripRunning || (isB && driverBusy);
+  const blockMessage = driverBusy
+    ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
+    : otherTripRunning
+      ? '기사님이 다른 손님의 호출을 확인 중이에요'
+      : null;
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-base font-extrabold text-slate-900">단골 승객 화면</h2>
+      <div className="flex flex-col gap-1.5 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-slate-900">
+            {isB ? '다른 단골 손님 B 화면' : '단골 승객 화면'}
+          </h2>
+          <div
+            className="flex rounded-lg bg-slate-200 p-0.5 text-[11px] font-bold"
+            role="group"
+            aria-label="승객 시점 전환"
+          >
+            <button
+              type="button"
+              onClick={() => store.setActivePassenger('A')}
+              aria-pressed={!isB}
+              className={`rounded-md px-2.5 py-1.5 transition ${
+                !isB ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              단골 손님 A (나)
+            </button>
+            <button
+              type="button"
+              onClick={() => store.setActivePassenger('B')}
+              aria-pressed={isB}
+              className={`rounded-md px-2.5 py-1.5 transition ${
+                isB ? 'bg-white text-slate-900 shadow' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              다른 단골 손님 B
+            </button>
+          </div>
+        </div>
         <div className="flex items-center gap-1">
-          <Badge tone="blue">PASSENGER</Badge>
+          <Badge tone="blue">PASSENGER · {activeUser.name}</Badge>
           <Badge tone="slate">1:1 프라이빗</Badge>
+          <Badge tone={driverBusy ? 'rose' : 'green'}>
+            {driverBusy ? '기사님 운행 중' : '기사님 빈차'}
+          </Badge>
         </div>
       </div>
+
+      {isB && (
+        <Card className="border-violet-200 bg-violet-50">
+          <p className="text-sm font-bold text-violet-900">다른 단골 손님 B 시점</p>
+          <p className="mt-1 text-[11px] leading-snug text-violet-800">
+            같은 단골 기사(최봉기)에게 호출하는 두 번째 손님 화면입니다. 데모에서는 출발지·도착지를
+            손님 A와 함께 사용합니다.
+          </p>
+          {blockMessage ? (
+            <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-2 text-xs font-bold text-rose-600">
+              {blockMessage} · 운행이 끝나고 기사님이 빈차가 되면 다시 호출할 수 있어요.
+            </p>
+          ) : (
+            <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-2 text-xs font-bold text-emerald-700">
+              기사님이 빈차입니다. 지금 호출하면 바로 배차됩니다.
+            </p>
+          )}
+        </Card>
+      )}
 
       {/* 실시간 지도 */}
       <Card
@@ -463,31 +530,60 @@ export function PassengerView() {
       )}
 
       {/* 진행 상황 */}
-      {state.phase !== 'IDLE' && <StepBar phase={state.phase} />}
+      {tripIsMine && state.phase !== 'IDLE' && <StepBar phase={state.phase} />}
 
-      {(state.phase === 'IDLE' || state.phase === 'COMPLETED' || state.phase === 'CANCELED') && (
+      {/* 다른 손님의 운행이 진행 중인 경우 (손님 B 시점 등) */}
+      {!tripIsMine && trip && (
+        <Card className="border-rose-200 bg-rose-50">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-bold text-rose-700">기사님이 다른 손님 운행 중이에요</p>
+            <Badge tone="rose">{state.driver.status === 'AVAILABLE' ? '호출 대기' : '빈차 아님'}</Badge>
+          </div>
+          <dl className="mt-2 divide-y divide-rose-100">
+            <KeyValue label="호출 손님" value={trip.passenger.name} />
+            <KeyValue label="출발" value={trip.origin.name} />
+            <KeyValue label="도착지" value={trip.destination.name} />
+            <KeyValue label="상태" value={state.driver.status === 'AVAILABLE' ? '기사님 확인 중' : '운행 중'} />
+          </dl>
+          <p className="mt-2 text-[11px] leading-snug text-rose-600">
+            {blockMessage ?? '기사님이 빈차가 되면 바로 호출할 수 있습니다.'}
+          </p>
+        </Card>
+      )}
+
+      {tripIsMine && (state.phase === 'IDLE' || state.phase === 'COMPLETED' || state.phase === 'CANCELED') && (
         <div className="flex flex-col gap-1">
           <button
             type="button"
-            className="btn-primary w-full animate-none py-4 text-base disabled:animate-none"
-            disabled={!canRequest}
+            className={`w-full animate-none py-4 text-base disabled:animate-none ${
+              callBlocked ? 'btn-ghost text-slate-400' : 'btn-primary'
+            }`}
+            disabled={!canRequest || callBlocked}
             onClick={() => store.requestTaxi()}
           >
-            {state.phase === 'COMPLETED' || state.phase === 'CANCELED'
-              ? '내 단골 기사님께 다시 호출'
-              : '내 단골 기사님 호출'}
+            {callBlocked
+              ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
+              : state.phase === 'COMPLETED' || state.phase === 'CANCELED'
+                ? '내 단골 기사님께 다시 호출'
+                : '내 단골 기사님 호출'}
           </button>
-          <p className="text-center text-[10px] text-slate-400">
-            최봉기 기사님에게만 전달되는 1:1 프라이빗 호출입니다 (오픈 배차 아님)
-          </p>
+          {callBlocked ? (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-center text-[11px] font-semibold leading-snug text-amber-800">
+              {blockMessage} · 운행이 끝나고 기사님이 빈차가 되면 자동으로 다시 호출할 수 있습니다.
+            </p>
+          ) : (
+            <p className="text-center text-[10px] text-slate-400">
+              최봉기 기사님에게만 전달되는 1:1 프라이빗 호출입니다 (오픈 배차 아님)
+            </p>
+          )}
         </div>
       )}
 
-      {!state.destination && (
+      {tripIsMine && !state.destination && (
         <p className="text-center text-[11px] text-slate-400">도착지를 선택하면 호출할 수 있습니다.</p>
       )}
 
-      {state.phase === 'REQUESTING' && (
+      {tripIsMine && state.phase === 'REQUESTING' && (
         <Card className="border-amber-300 bg-amber-50">
           <div className="flex items-center gap-3">
             <span className="relative flex h-10 w-10 items-center justify-center rounded-full bg-amber-400 text-lg animate-pulseRing">
@@ -525,7 +621,7 @@ export function PassengerView() {
         </Card>
       )}
 
-      {state.phase === 'MATCHED' && trip?.driver && (
+      {tripIsMine && state.phase === 'MATCHED' && trip?.driver && (
         <Card className="border-emerald-300 bg-emerald-50">
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold text-emerald-800">내 단골 기사님이 출발지로 오고 있습니다</p>
@@ -560,7 +656,7 @@ export function PassengerView() {
         </Card>
       )}
 
-      {state.phase === 'IN_PROGRESS' && trip && (
+      {tripIsMine && state.phase === 'IN_PROGRESS' && trip && (
         <Card className="border-sky-300 bg-sky-50">
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold text-sky-900">운행 중</p>
@@ -578,7 +674,7 @@ export function PassengerView() {
         </Card>
       )}
 
-      {state.phase === 'COMPLETED' && trip && (
+      {tripIsMine && state.phase === 'COMPLETED' && trip && (
         <Card className="border-slate-900 bg-slate-900 text-white">
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold">운행 영수증</p>
@@ -628,7 +724,7 @@ export function PassengerView() {
         </Card>
       )}
 
-      {state.phase === 'CANCELED' && (
+      {tripIsMine && state.phase === 'CANCELED' && (
         <Card className="border-rose-200 bg-rose-50">
           <p className="text-sm font-bold text-rose-700">호출이 취소되었습니다</p>
           <p className="mt-1 text-[11px] text-rose-600">

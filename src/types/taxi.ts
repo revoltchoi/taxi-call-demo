@@ -27,6 +27,9 @@ export interface VehicleInfo {
 
 export type UserRole = 'PASSENGER' | 'DRIVER';
 
+/** 데모 승객 슬롯 — 'A'는 나(봉기 님), 'B'는 다른 단골 손님 */
+export type PassengerSlot = 'A' | 'B';
+
 export interface User {
   id: string;
   role: UserRole;

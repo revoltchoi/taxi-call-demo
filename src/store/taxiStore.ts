@@ -5,6 +5,7 @@ import type {
   MeterStatus,
   Place,
   PlaceSource,
+  PassengerSlot,
   PushBanner,
   Toast,
   ToastKind,
@@ -24,6 +25,7 @@ import {
   DEFAULT_PASSENGER_LOCATION,
   OTHER_DRIVER,
   PASSENGER,
+  PASSENGER_B,
 } from '../data/places';
 import {
   getPushPermission,
@@ -53,6 +55,8 @@ export interface TaxiState {
   pushBanner: PushBanner | null;
 
   passenger: User;
+  /** 승객 화면 시점: A = 나(봉기 님), B = 다른 단골 손님 */
+  activePassenger: PassengerSlot;
   passengerLocation: Place;
   destination: Place | null;
 
@@ -95,6 +99,7 @@ export function createInitialState(now: number = Date.now()): TaxiState {
     pushBanner: null,
 
     passenger: PASSENGER,
+    activePassenger: 'A',
     passengerLocation: DEFAULT_PASSENGER_LOCATION,
     destination: null,
 
@@ -272,6 +277,51 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
     return { ...base, offer, ...(offer ? {} : {}) };
   }
 
+  /**
+   * 기사 위치 변경의 공통 처리 — 거리·5km 판정·호출 카드 생성/종료를 즉시 반영합니다.
+   * (데모 패널 거리 슬라이더 · 기사 화면 프리셋 · 기사 미니 지도 탭이 모두 이 함수를 씁니다)
+   */
+  function applyDriverLocation(nextLocation: Place): boolean {
+    if (!guardOnline('기사 위치 변경')) return false;
+    // 배차·운행 중에는 차량이 이미 승객에게 묶여 있으므로 위치를 옮기지 않습니다.
+    if (state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS') {
+      toast('warn', '운행 중에는 기사 위치를 바꿀 수 없습니다', '탑승·하차 처리를 먼저 완료해 주세요.');
+      return false;
+    }
+
+    const now = clock();
+    const nextDriver: DriverSession = { ...state.driver, location: nextLocation };
+    const distanceKm = kmBetween(state.passengerLocation.location, nextLocation.location);
+    const patch: Partial<TaxiState> = { driver: nextDriver };
+
+    if (state.phase === 'REQUESTING' && state.trip) {
+      if (distanceKm > MATCH_RADIUS_KM) {
+        if (state.offer) {
+          patch.offer = null;
+          toast('warn', '기사님이 5km 반경을 벗어났습니다', '호출 카드가 닫혔습니다.');
+        }
+      } else if (!state.offer && state.driver.status === 'AVAILABLE') {
+        const candidate = buildOffer({ ...state, ...patch, driver: nextDriver }, now);
+        if (candidate) {
+          patch.offer = candidate;
+          const seconds = Math.ceil((candidate.expiresAt - now) / 1000);
+          toast(
+            'info',
+            '5km 이내로 들어와 호출 카드가 도착했습니다',
+            `${candidate.origin.name} → ${candidate.destination.name} · ${seconds}초 안에 응답해 주세요.`,
+          );
+          notify(
+            '단골 승객의 호출이 도착했습니다',
+            `${candidate.origin.name} → ${candidate.destination.name} · ${candidate.estimate.totalFare.toLocaleString('ko-KR')}원`,
+          );
+        }
+      }
+    }
+
+    commit(patch);
+    return true;
+  }
+
   function applyDriverStatus(status: DriverStatus, reason: string): boolean {
     if (!guardOnline('기사 상태 변경')) return false;
 
@@ -445,7 +495,24 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         toast('warn', '도착지를 먼저 선택해 주세요');
         return false;
       }
-      if (state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS') {
+
+      const caller = state.activePassenger === 'B' ? PASSENGER_B : state.passenger;
+      const tripRunning =
+        state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
+
+      // 다른 손님의 운행이 진행 중이면 새 호출을 받을 수 없습니다.
+      if (tripRunning && state.trip && state.trip.passenger.id !== caller.id) {
+        toast(
+          'warn',
+          state.driver.status !== 'AVAILABLE'
+            ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
+            : '지금은 다른 손님의 호출이 진행 중이에요',
+          '운행이 끝나 기사님이 빈차가 되면 다시 호출할 수 있습니다.',
+        );
+        return false;
+      }
+
+      if (tripRunning) {
         return false;
       }
 
@@ -453,7 +520,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       const estimate = estimateFare(state.passengerLocation.location, state.destination.location);
       const trip: Trip = {
         id: nextId('trip'),
-        passenger: state.passenger,
+        passenger: caller,
         driver: null,
         origin: state.passengerLocation,
         destination: state.destination,
@@ -712,34 +779,36 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
 
     /** 데모: 기사와 승객 사이 거리(km)를 조절 */
     setDriverDistanceKm(km: number) {
-      if (!guardOnline('기사 위치 변경')) return;
-      const now = clock();
       const location = offsetLocation(state.passengerLocation.location, km, 47);
-      const nextDriver: DriverSession = {
-        ...state.driver,
-        location: {
-          id: 'drv-loc-demo',
-          name: '기사 대기 위치',
-          address: `승객 기준 ${km.toFixed(1)}km 지점 (데모 조절)`,
-          location,
-        },
-      };
+      applyDriverLocation({
+        id: 'drv-loc-demo',
+        name: '기사 대기 위치',
+        address: `승객 기준 ${km.toFixed(1)}km 지점 (데모 조절)`,
+        location,
+        source: 'preset',
+      });
+    },
 
-      const patch: Partial<TaxiState> = { driver: nextDriver };
+    /** 기사 화면에서 위치 프리셋을 고를 때 */
+    setDriverLocation(place: Place) {
+      applyDriverLocation({ ...place, source: place.source ?? 'preset' });
+    },
 
-      if (state.phase === 'REQUESTING' && state.trip) {
-        if (km > MATCH_RADIUS_KM) {
-          if (state.offer) {
-            patch.offer = null;
-            toast('warn', '기사님이 5km 반경을 벗어났습니다', '호출 카드가 닫혔습니다.');
-          }
-        } else if (!state.offer && state.driver.status === 'AVAILABLE') {
-          const candidate = buildOffer({ ...state, driver: nextDriver }, now);
-          if (candidate) patch.offer = candidate;
-        }
-      }
+    /** 기사 화면 미니 지도에서 내 차량 위치를 직접 지정할 때 */
+    setDriverLocationAt(coords: LatLng) {
+      applyDriverLocation({
+        id: `drv-map-${coords.lat.toFixed(5)},${coords.lng.toFixed(5)}`,
+        name: '지도에서 지정한 기사 위치',
+        address: approximateAddress(coords.lat, coords.lng),
+        location: { lat: coords.lat, lng: coords.lng },
+        source: 'map',
+      });
+    },
 
-      commit(patch);
+    /** 승객 화면 시점 전환 (A: 나 · B: 다른 단골 손님) — 탭별 로컬 설정 */
+    setActivePassenger(slot: PassengerSlot) {
+      if (state.activePassenger === slot) return;
+      commit({ activePassenger: slot }, { broadcast: false });
     },
 
     /** 티머니 T-600 미터기 버튼 → 기사 상태 연동 */

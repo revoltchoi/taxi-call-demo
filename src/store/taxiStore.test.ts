@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createTaxiStore } from './taxiStore';
-import { DESTINATION_PRESETS, DEFAULT_PASSENGER_LOCATION } from '../data/places';
+import { DESTINATION_PRESETS, DEFAULT_PASSENGER_LOCATION, DRIVER_LOCATION_PRESETS } from '../data/places';
 import { kmBetween } from '../lib/geo';
 import { MATCH_TIMEOUT_MS, OFFER_TIMEOUT_MS } from '../types/taxi';
 
@@ -351,5 +351,89 @@ describe('실제 GPS 위치 · 주소 반영', () => {
     const state = store.getState();
     expect(state.passengerLocation.source).toBe('map');
     expect(kmBetween(GPS, state.driver.location.location)).toBeLessThan(5);
+  });
+});
+
+describe('기사 화면에서 내 위치 직접 설정', () => {
+  it('위치 프리셋을 고르면 거리와 5km 판정이 즉시 바뀐다', () => {
+    const jamsil = DRIVER_LOCATION_PRESETS.find((p) => p.id === 'drv-preset-jamsil')!;
+    store.setDriverLocation(jamsil);
+
+    const state = store.getState();
+    expect(state.driver.location.id).toBe('drv-preset-jamsil');
+    const km = kmBetween(state.passengerLocation.location, state.driver.location.location);
+    expect(km).toBeGreaterThan(5);
+  });
+
+  it('빠른 거리(4.8km/6.5km)로 옮기면 호출 카드가 열리고 닫힌다', () => {
+    callTaxi();
+    expect(store.getState().offer).not.toBeNull();
+
+    store.setDriverDistanceKm(6.5);
+    expect(store.getState().offer).toBeNull();
+    expect(store.getState().toasts.at(-1)?.title).toContain('5km 반경을 벗어났습니다');
+
+    store.setDriverDistanceKm(4.8);
+    expect(store.getState().offer).not.toBeNull();
+    expect(store.getState().toasts.at(-1)?.title).toContain('호출 카드가 도착했습니다');
+  });
+
+  it('미니 지도에서 찍은 좌표로 기사 위치를 지정한다', () => {
+    store.setDriverLocationAt({ lat: 37.5001, lng: 127.1601 });
+
+    const state = store.getState();
+    expect(state.driver.location.id).toContain('drv-map-');
+    expect(state.driver.location.source).toBe('map');
+    expect(state.driver.location.address).toContain('37.50010');
+    expect(state.driver.location.location.lat).toBeCloseTo(37.5001, 4);
+  });
+
+  it('운행 중에는 기사 위치를 바꿀 수 없다', () => {
+    callTaxi();
+    store.acceptOffer();
+    const before = store.getState().driver.location.location;
+    store.setDriverDistanceKm(8);
+    expect(store.getState().driver.location.location).toEqual(before);
+  });
+});
+
+describe('다른 단골 손님 B 시점', () => {
+  it('A가 배차/운행 중이면 B는 호출할 수 없다', () => {
+    callTaxi();
+    store.acceptOffer();
+    expect(store.getState().phase).toBe('MATCHED');
+
+    store.setActivePassenger('B');
+    expect(store.getState().activePassenger).toBe('B');
+    expect(store.requestTaxi()).toBe(false);
+    expect(store.getState().toasts.at(-1)?.title).toBe('기사님이 현재 다른 운행 중이에요 (빈차 아님)');
+
+    store.boardPassenger();
+    expect(store.requestTaxi()).toBe(false);
+  });
+
+  it('기사가 운행을 마치고 빈차가 되면 B도 다시 호출할 수 있다', () => {
+    callTaxi();
+    store.acceptOffer();
+    store.boardPassenger();
+    store.completeTrip();
+    expect(store.getState().driver.status).toBe('AVAILABLE');
+
+    store.setActivePassenger('B');
+    expect(store.requestTaxi()).toBe(true);
+    const state = store.getState();
+    expect(state.phase).toBe('REQUESTING');
+    expect(state.trip?.passenger.id).toBe('usr-passenger-2');
+    expect(state.trip?.passenger.name).toBe('단골 손님 B');
+  });
+
+  it('B의 호출이 진행 중이면 A 화면도 다른 손님 운행으로 보인다', () => {
+    store.setActivePassenger('B');
+    callTaxi();
+    expect(store.getState().trip?.passenger.id).toBe('usr-passenger-2');
+
+    store.setActivePassenger('A');
+    expect(store.requestTaxi()).toBe(false);
+    expect(store.getState().toasts.at(-1)?.title).toContain('다른 손님의 호출');
   });
 });

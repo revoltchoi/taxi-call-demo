@@ -1,6 +1,7 @@
 import { useNow, useTaxi } from '../hooks/useTaxi';
 import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
-import { OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
+import { DRIVER_LOCATION_PRESETS, DRIVER_QUICK_DISTANCES } from '../data/places';
+import { MATCH_RADIUS_KM, OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
 import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, StepBar } from './ui';
 import { TaxiMap } from './TaxiMap';
 
@@ -20,6 +21,9 @@ export function DriverView() {
   const offerRemainingMs = offer ? offer.expiresAt - now : 0;
   const offerRatio = offer ? Math.max(0, Math.min(1, offerRemainingMs / OFFER_TIMEOUT_MS)) : 0;
   const busy = state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
+  const driverKm = kmBetween(state.passengerLocation.location, state.driver.location.location);
+  const withinRadius = driverKm <= MATCH_RADIUS_KM;
+  const canMoveDriver = !busy;
   const offerSeconds = Math.min(
     OFFER_TIMEOUT_MS / 1000,
     Math.max(0, Math.ceil(offerRemainingMs / 1000)),
@@ -99,7 +103,85 @@ export function DriverView() {
         </p>
       </Card>
 
-      {/* 미니 지도: 승객 출발지 · 도착지 · 내 차량 */}
+      {/* 내 현재 위치 설정 (데모 패널 없이도 조작) */}
+      <Card
+        title="내 현재 위치 설정"
+        right={
+          <Badge tone={withinRadius ? 'green' : 'rose'}>
+            {withinRadius ? '반경 5km 이내' : '반경 5km 밖'}
+          </Badge>
+        }
+      >
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-2xl font-black text-slate-900">
+            {driverKm.toFixed(1)}
+            <span className="ml-1 text-sm font-semibold text-slate-400">km</span>
+          </p>
+          <p className="truncate text-[11px] text-slate-500">승객과 직선거리</p>
+        </div>
+        <p className="mt-1 truncate text-[11px] text-slate-400">
+          현재 위치: {state.driver.location.name}
+          {state.driver.location.address ? ` · ${state.driver.location.address}` : ''}
+        </p>
+
+        <input
+          type="range"
+          min={0.5}
+          max={10}
+          step={0.1}
+          value={Math.min(10, Math.max(0.5, Number(driverKm.toFixed(1))))}
+          aria-label="기사 위치 거리 조절"
+          disabled={!canMoveDriver}
+          onChange={(event) => store.setDriverDistanceKm(Number(event.target.value))}
+          className="mt-3 w-full accent-amber-500 disabled:opacity-40"
+        />
+        <div className="mt-1 flex justify-between text-[9px] text-slate-400">
+          <span>0.5km</span>
+          <span className="font-bold text-amber-600">5km 반경</span>
+          <span>10km</span>
+        </div>
+
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
+          {DRIVER_QUICK_DISTANCES.map((km) => (
+            <button
+              key={km}
+              type="button"
+              disabled={!canMoveDriver}
+              onClick={() => store.setDriverDistanceKm(km)}
+              className={`rounded-lg border px-2 py-2 text-[11px] font-bold transition disabled:opacity-40 ${
+                Math.abs(driverKm - km) < 0.15
+                  ? 'border-amber-500 bg-amber-50 text-amber-700'
+                  : 'border-slate-200 text-slate-600 hover:border-slate-400'
+              }`}
+            >
+              {km}km
+            </button>
+          ))}
+        </div>
+
+        <p className="mt-3 text-[10px] font-semibold text-slate-400">위치 프리셋</p>
+        <div className="mt-1 flex flex-wrap gap-1.5">
+          {DRIVER_LOCATION_PRESETS.map((place) => (
+            <button
+              key={place.id}
+              type="button"
+              disabled={!canMoveDriver}
+              onClick={() => store.setDriverLocation(place)}
+              className={`chip text-[11px] disabled:opacity-40 ${
+                state.driver.location.id === place.id ? 'chip-active' : ''
+              }`}
+              aria-pressed={state.driver.location.id === place.id}
+            >
+              {place.name}
+            </button>
+          ))}
+        </div>
+
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
+          거리·프리셋 변경은 승객 화면의 거리와 5km 판정, 호출 카드 도착까지 즉시 반영됩니다.
+          {busy && ' (운행 중에는 위치를 바꿀 수 없습니다)'}
+        </p>
+      </Card>
       <Card
         title="한눈 지도"
         right={<Badge tone="slate">승객 출발/도착 + 내 차량</Badge>}
@@ -111,6 +193,8 @@ export function DriverView() {
           variant="driver"
           height={210}
           showDriverRadius={false}
+          onPickDriver={canMoveDriver ? (coords) => store.setDriverLocationAt(coords) : undefined}
+          pickHint="지도를 누르면 내 차량 위치가 그 지점으로 바뀝니다"
         />
         <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-slate-500">
           <p className="truncate rounded-lg bg-slate-50 px-2 py-1.5">
@@ -196,6 +280,7 @@ export function DriverView() {
           </div>
 
           <dl className="mt-3 divide-y divide-slate-100">
+            <KeyValue label="호출 손님" value={state.trip?.passenger.name ?? '단골 승객'} />
             <KeyValue label="출발지" value={offer.origin.name} />
             <KeyValue label="출발지 주소" value={offer.origin.address ?? '-'} />
             <KeyValue label="도착지" value={offer.destination.name} />

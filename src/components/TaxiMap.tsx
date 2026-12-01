@@ -25,6 +25,10 @@ export interface TaxiMapProps {
   showOriginRadius?: boolean;
   showDriverRadius?: boolean;
   onPickOrigin?: (coords: LatLng) => void;
+  /** 기사 미니 지도에서 내 차량 위치를 직접 지정할 때 */
+  onPickDriver?: (coords: LatLng) => void;
+  /** 지도 아래 안내 문구 (기본: 출발지/기사 위치) */
+  pickHint?: string;
   className?: string;
 }
 
@@ -71,6 +75,8 @@ export function TaxiMap({
   showOriginRadius = true,
   showDriverRadius = true,
   onPickOrigin,
+  onPickDriver,
+  pickHint,
   className = '',
 }: TaxiMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -88,6 +94,8 @@ export function TaxiMap({
   const fitKey = useRef('');
   const onPickRef = useRef(onPickOrigin);
   onPickRef.current = onPickOrigin;
+  const onPickDriverRef = useRef(onPickDriver);
+  onPickDriverRef.current = onPickDriver;
 
   // 1) 지도 초기화 (한 번)
   useEffect(() => {
@@ -116,7 +124,7 @@ export function TaxiMap({
     }).addTo(map);
 
     map.on('click', (event: L.LeafletMouseEvent) => {
-      const pick = onPickRef.current;
+      const pick = onPickRef.current ?? onPickDriverRef.current;
       if (!pick) return;
       pick({ lat: event.latlng.lat, lng: event.latlng.lng });
     });
@@ -281,9 +289,12 @@ export function TaxiMap({
         </span>
       </div>
 
-      {onPickOrigin && (
+      {(onPickOrigin || onPickDriver) && (
         <p className="pointer-events-none absolute bottom-1.5 right-2 z-[500] rounded-md bg-slate-900/80 px-2 py-1 text-[10px] font-semibold text-white">
-          지도를 누르면 출발지가 그 지점으로 바뀝니다
+          {pickHint ??
+            (onPickOrigin
+              ? '지도를 누르면 출발지가 그 지점으로 바뀝니다'
+              : '지도를 누르면 내 차량 위치가 그 지점으로 바뀝니다')}
         </p>
       )}
     </div>
