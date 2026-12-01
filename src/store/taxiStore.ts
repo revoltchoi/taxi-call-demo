@@ -39,6 +39,7 @@ import {
 import { driverStatusForMeter, meterStatusForDriver } from '../services/meterAdapter';
 import { readStoredProfile, sanitizeProfile, writeStoredProfile } from '../lib/profile';
 import { memoKeyFor, readStoredMemos, withMemo, writeStoredMemos } from '../lib/memo';
+import { isBlockedPassenger, readStoredBlocks, withBlock, writeStoredBlocks } from '../lib/block';
 
 /** 승객 프로필(이름·연락처)을 손님 A 사용자에 반영 */
 export function passengerWithProfile(profile: PassengerProfile | null): User {
@@ -70,6 +71,8 @@ export interface TaxiState {
   passengerProfile: PassengerProfile | null;
   /** 기사 전용 단골 승객 메모 (승객 ID 기준, localStorage 저장) */
   passengerMemos: PassengerMemos;
+  /** 기사 전용 조용한 차단 목록 (승객 ID 기준, 승객에게는 비공개) */
+  blockedPassengerKeys: string[];
   /** 첫 실행 등록 모달을 '나중에' 로 닫았는지 (탭 로컬 값) */
   profilePromptDismissed: boolean;
   /** 승객 화면 시점: A = 나(봉기 님), B = 다른 단골 손님 */
@@ -120,6 +123,7 @@ export function createInitialState(now: number = Date.now()): TaxiState {
     passenger: PASSENGER,
     passengerProfile: null,
     passengerMemos: {},
+    blockedPassengerKeys: [],
     profilePromptDismissed: false,
     activePassenger: 'A',
     passengerLocation: DEFAULT_PASSENGER_LOCATION,
@@ -150,6 +154,8 @@ export function buildOffer(state: TaxiState, now: number): CallOffer | null {
   if (state.phase !== 'REQUESTING') return null;
   if (!state.matchDeadline || now >= state.matchDeadline) return null;
   if (state.driver.status !== 'AVAILABLE') return null;
+  // 조용히 차단한 승객의 호출은 호출 카드로 만들지 않습니다 (기사 알림도 없음).
+  if (isBlockedPassenger(state.blockedPassengerKeys, trip.passenger)) return null;
   if (state.declinedTripIds.includes(trip.id)) return null;
   if (!state.online) return null;
 
@@ -237,6 +243,18 @@ export function resolveCallBlock(state: TaxiState): CallBlock | null {
   }
 
   const activeUser = state.activePassenger === 'B' ? PASSENGER_B : state.passenger;
+
+  // 기사 전용 '조용한 차단' — 차단 사실은 알리지 않고, 기사님이 빈차여도
+  // 승객에게는 '휴무(부재중)'으로만 보이게 합니다.
+  if (isBlockedPassenger(state.blockedPassengerKeys, activeUser)) {
+    return {
+      code: 'DRIVER_ABSENT',
+      label: '기사님 부재중',
+      message: '기사님이 현재 휴무(부재중) 중이에요',
+      hint: '기사님이 운행을 재개하면 바로 호출할 수 있어요.',
+    };
+  }
+
   const tripRunning =
     state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
   const mine = Boolean(state.trip) && state.trip!.passenger.id === activeUser.id;
@@ -285,7 +303,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       passenger: passengerWithProfile(storedProfile),
     };
   }
-  state = { ...state, passengerMemos: readStoredMemos() };
+  state = { ...state, passengerMemos: readStoredMemos(), blockedPassengerKeys: readStoredBlocks() };
 
   let pendingRemoteState: TaxiState | null = null;
 
@@ -729,6 +747,51 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       return true;
     },
 
+    /**
+     * 기사 전용 '조용한 차단' 설정/해제.
+     * 차단된 승객에게는 차단 사실이 드러나지 않고, 호출 카드·근접 알림이 가지 않습니다.
+     */
+    setPassengerBlocked(user: User | null, blocked: boolean): boolean {
+      const key = memoKeyFor(user);
+      if (!key) {
+        toast('warn', '차단할 승객을 찾지 못했습니다');
+        return false;
+      }
+      const next = withBlock(state.blockedPassengerKeys, user, blocked);
+      writeStoredBlocks(next);
+      const patch: Partial<TaxiState> = { blockedPassengerKeys: next };
+
+      // 대기 중인 호출이 차단된 승객의 것이면 알림 없이 조용히 닫습니다.
+      if (blocked && state.phase === 'REQUESTING' && state.trip) {
+        if (memoKeyFor(state.trip.passenger) === key) {
+          const now = clock();
+          patch.phase = 'CANCELED';
+          patch.trip = {
+            ...state.trip,
+            status: 'CANCELED',
+            canceledAt: now,
+            cancelReason: '기사님이 현재 휴무(부재중) 중이에요',
+          };
+          patch.offer = null;
+          patch.matchDeadline = null;
+          patch.showMatchDelay = false;
+          patch.declinedTripIds = [...state.declinedTripIds, state.trip.id];
+        }
+      }
+
+      commit(patch);
+      if (blocked) {
+        toast(
+          'info',
+          '조용히 차단했습니다',
+          `${user?.name ?? '승객'}에게는 차단 사실이 보이지 않고, 호출·근접 알림이 오지 않습니다.`,
+        );
+      } else {
+        toast('info', '차단을 해제했습니다', `${user?.name ?? '승객'}의 호출을 다시 받을 수 있습니다.`);
+      }
+      return true;
+    },
+
     setDestination(place: Place | null) {
       if (state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS') {
         toast('warn', '운행 중에는 도착지를 바꿀 수 없습니다');
@@ -858,7 +921,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         base.offer = buildOffer({ ...state, ...base, trip: newTrip }, now);
       }
       commit(base);
-      toast('info', '다시 호출했습니다', '주변 기사에게 새 호출이 전달됩니다.');
+      toast('info', '단골 기사님께 다시 호출했습니다', '15초 안에 수락하면 배차가 확정됩니다.');
       return true;
     },
 
@@ -1197,6 +1260,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         passengerProfile: state.passengerProfile,
         passenger: passengerWithProfile(state.passengerProfile),
         passengerMemos: state.passengerMemos,
+        blockedPassengerKeys: state.blockedPassengerKeys,
         profilePromptDismissed: state.profilePromptDismissed,
       };
       emit();

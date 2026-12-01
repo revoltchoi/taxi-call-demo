@@ -759,3 +759,100 @@ describe('운행 완료 화면에서 남기는 단골 메모', () => {
     expect(store.requestTaxi()).toBe(true);
   });
 });
+
+describe('기사 전용 조용한 차단 (shadow block)', () => {
+  it('차단한 손님은 기사가 빈차여도 호출이 전달되지 않고 휴무(부재중)으로 안내된다', () => {
+    const passenger = store.getState().passenger;
+    expect(store.setPassengerBlocked(passenger, true)).toBe(true);
+
+    expect(callTaxi()).toBe(false);
+    const state = store.getState();
+    expect(state.phase).toBe('IDLE');
+    expect(state.trip).toBeNull();
+    expect(state.offer).toBeNull();
+    expect(state.callBlock?.code).toBe('DRIVER_ABSENT');
+    expect(state.callBlock?.message).toBe('기사님이 현재 휴무(부재중) 중이에요');
+    expect(state.toasts.at(-1)?.title).toBe('기사님이 현재 휴무(부재중) 중이에요');
+  });
+
+  it('승객 쪽 안내·토스트에는 차단이라는 표현이 나오지 않는다', () => {
+    store.setPassengerBlocked(store.getState().passenger, true);
+    callTaxi();
+
+    const state = store.getState();
+    const block = resolveCallBlock(state)!;
+    expect(`${block.label} ${block.message} ${block.hint}`).not.toContain('차단');
+
+    const last = state.toasts.at(-1);
+    expect(`${last?.title} ${last?.message ?? ''}`).not.toContain('차단');
+  });
+
+  it('차단하면 대기 중이던 호출도 알림 없이 닫힌다', async () => {
+    await store.setPushEnabled(true);
+    callTaxi();
+    expect(store.getState().phase).toBe('REQUESTING');
+    expect(store.getState().offer).not.toBeNull();
+    expect(store.getState().pushBanner?.title).toBe('새 호출이 도착했습니다');
+
+    store.setPassengerBlocked(store.getState().passenger, true);
+    const state = store.getState();
+    expect(state.phase).toBe('CANCELED');
+    expect(state.trip?.cancelReason).toContain('휴무(부재중)');
+    expect(state.offer).toBeNull();
+    expect(state.matchDeadline).toBeNull();
+    // 차단 시점에는 새 알림을 보내지 않는다 (기존 호출 알림 배너도 그대로)
+    expect(state.pushBanner?.title).toBe('새 호출이 도착했습니다');
+  });
+
+  it('차단된 손님에게는 호출 도착 푸시가 가지 않는다', async () => {
+    await store.setPushEnabled(true);
+    store.setPassengerBlocked(store.getState().passenger, true);
+
+    callTaxi();
+    expect(store.getState().pushBanner).toBeNull();
+    expect(store.getState().offer).toBeNull();
+  });
+
+  it('차단을 해제하면 다시 호출할 수 있다', () => {
+    const passenger = store.getState().passenger;
+    store.setPassengerBlocked(passenger, true);
+    expect(callTaxi()).toBe(false);
+
+    store.setPassengerBlocked(passenger, false);
+    expect(store.getState().blockedPassengerKeys).toEqual([]);
+    expect(callTaxi()).toBe(true);
+    expect(store.getState().phase).toBe('REQUESTING');
+    expect(store.getState().offer).not.toBeNull();
+  });
+
+  it('손님 B 만 차단하면 손님 A 호출은 그대로 된다', () => {
+    store.setPassengerBlocked(store.getState().passenger, false); // noop
+    store.setActivePassenger('B');
+    callTaxi();
+    const bUser = store.getState().trip!.passenger;
+    store.cancelTrip();
+
+    store.setPassengerBlocked(bUser, true);
+    store.setActivePassenger('A');
+    expect(callTaxi()).toBe(true);
+    expect(store.getState().phase).toBe('REQUESTING');
+  });
+
+  it('데모 초기화 후에도 차단 목록은 유지된다', () => {
+    store.setPassengerBlocked(store.getState().passenger, true);
+    store.reset();
+    expect(store.getState().blockedPassengerKeys).toHaveLength(1);
+    expect(callTaxi()).toBe(false);
+  });
+
+  it('차단 목록은 새로 열어도 유지된다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    const first = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    first.setPassengerBlocked(first.getState().passenger, true);
+
+    const second = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    second.setDestination(DESTINATION_PRESETS[0]);
+    expect(second.requestTaxi()).toBe(false);
+    expect(second.getState().callBlock?.code).toBe('DRIVER_ABSENT');
+  });
+});

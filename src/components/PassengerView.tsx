@@ -222,6 +222,8 @@ export function PassengerView() {
         : callBlock
           ? 'amber'
           : 'green';
+  const blockIcon =
+    callBlock?.code === 'TRIP_RUNNING' ? '🚕' : callBlock?.code === 'OTHER_TRIP' ? '⏳' : '🚫';
 
   return (
     <div className="flex flex-col gap-3">
@@ -279,7 +281,7 @@ export function PassengerView() {
                 callBlock ? 'text-amber-900' : 'text-emerald-800'
               }`}
             >
-              {callBlock ? `🚫 ${callBlock.message}` : '✅ 지금 호출하면 바로 배차돼요'}
+              {callBlock ? `${blockIcon} ${callBlock.message}` : '✅ 지금 호출하면 바로 배차돼요'}
             </p>
             <p
               className={`mt-1 text-[11px] leading-snug ${

@@ -118,6 +118,7 @@ export type CallBlockCode =
   | 'NETWORK_OFFLINE'
   | 'TRIP_RUNNING'
   | 'OTHER_TRIP'
+  | 'DRIVER_ABSENT'
   | 'DRIVER_OFF_DUTY'
   | 'DRIVER_RESERVED'
   | 'DRIVER_DRIVING'

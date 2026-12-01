@@ -334,9 +334,13 @@ export function DriverView() {
         <Card className="border-dashed">
           <p className="text-sm font-semibold text-slate-700">호출 대기 중</p>
           <p className="mt-1 text-[11px] text-slate-500">
-            {state.driver.status !== 'AVAILABLE'
-              ? '기사 상태가 콜 대기(AVAILABLE)가 아니어서 호출을 받을 수 없습니다. 승객 화면에는 같은 사유가 바로 표시됩니다.'
-              : '승객과 5km 넘게 떨어져 있어 호출 카드가 닫혔습니다. 데모 패널에서 거리를 5km 이내로 조절해 보세요.'}
+            {state.showMatchDelay
+              ? '30초 동안 수락하지 않아 매칭이 지연되었습니다. 승객 화면에는 재호출 안내가 떠 있습니다.'
+              : state.driver.status !== 'AVAILABLE'
+                ? '기사 상태가 콜 대기(AVAILABLE)가 아니어서 호출을 받을 수 없습니다. 승객 화면에도 같은 사유가 바로 표시됩니다.'
+                : driverKm > MATCH_RADIUS_KM
+                  ? '승객과 5km 넘게 떨어져 있어 호출 카드가 닫혔습니다. 5km 안으로 들어오면 다시 도착합니다.'
+                  : '호출 카드가 닫힌 상태입니다(거절 또는 15초 경과). 승객은 30초까지 기다린 뒤 재호출 여부를 묻습니다.'}
           </p>
           <div className="mt-2 flex gap-1.5">
             <button type="button" className="btn-ghost flex-1 py-2 text-xs" onClick={() => store.setDriverStatus('AVAILABLE')}>

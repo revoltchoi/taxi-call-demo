@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTaxi } from '../hooks/useTaxi';
 import { memoForUser, memoKeyFor, MEMO_MAX_LENGTH } from '../lib/memo';
+import { isBlockedPassenger } from '../lib/block';
 import { PASSENGER_B } from '../data/places';
 import type { User } from '../types/taxi';
 import { Badge, Card } from './ui';
@@ -54,6 +55,7 @@ export function PassengerMemoEditor({
 
   if (!user || !key) return null;
   const dirty = draft.trim() !== saved;
+  const blocked = isBlockedPassenger(state.blockedPassengerKeys, user);
 
   return (
     <div className={`rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 ${className}`}>
@@ -98,6 +100,33 @@ export function PassengerMemoEditor({
         </div>
       </div>
       {hint && <p className="mt-1.5 text-[10px] leading-relaxed text-amber-800/90">{hint}</p>}
+
+      {/* 기사 전용 조용한 차단 — 승객 화면에는 차단 사실이 드러나지 않습니다. */}
+      <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-white/80 px-2.5 py-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold text-slate-700">
+            {blocked ? '🚫 조용히 차단됨' : '조용히 차단'}
+          </p>
+          <p className="mt-0.5 text-[10px] leading-relaxed text-slate-500">
+            차단하면 이 승객의 호출과 근접 알림이 오지 않고, 승객 화면에는 ‘휴무(부재중)’으로만
+            보입니다. 승객에게 차단 사실은 표시되지 않습니다.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={blocked}
+          aria-label={`${user.name} 조용히 차단`}
+          onClick={() => store.setPassengerBlocked(user, !blocked)}
+          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+            blocked
+              ? 'bg-slate-900 text-white hover:bg-slate-800'
+              : 'border border-slate-300 bg-white text-slate-600 hover:border-slate-400'
+          }`}
+        >
+          {blocked ? '차단 해제' : '조용히 차단'}
+        </button>
+      </div>
     </div>
   );
 }
@@ -141,6 +170,7 @@ export function PassengerMemoCard() {
           const key = memoKeyFor(user)!;
           const active = key === activeKey;
           const hasMemo = Boolean(memoForUser(state.passengerMemos, user));
+          const blocked = isBlockedPassenger(state.blockedPassengerKeys, user);
           return (
             <button
               key={key}
@@ -151,6 +181,7 @@ export function PassengerMemoCard() {
             >
               {user.name}
               {hasMemo && <span className="ml-1 text-amber-500">📝</span>}
+              {blocked && <span className="ml-1">🚫</span>}
             </button>
           );
         })}
