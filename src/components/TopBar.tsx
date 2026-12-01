@@ -24,8 +24,8 @@ export function TopBar() {
         <div className="flex items-center gap-2">
           <span className="text-xl leading-none">🚕</span>
           <div className="leading-tight">
-            <h1 className="text-sm font-extrabold tracking-tight">이음콜 · 택시 호출·배차 데모</h1>
-            <p className="text-[10px] text-slate-400">승객/기사 실시간 동기화 · 티머니 T-600 어댑터</p>
+            <h1 className="text-sm font-extrabold tracking-tight">🚕 개인적인 택시</h1>
+            <p className="text-[10px] text-slate-400">기사용 · 승객용 · 실시간 호출·배차 데모 · T-600 어댑터</p>
           </div>
         </div>
 

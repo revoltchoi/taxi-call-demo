@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "이음콜 — 실시간 택시 호출·배차 웹 데모 (1~3단계)",
+  "description": "개인적인 택시(기사용·승객용) — 실시간 택시 호출·배차 웹 데모",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

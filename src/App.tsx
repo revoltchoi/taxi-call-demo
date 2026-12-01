@@ -61,7 +61,7 @@ export default function App() {
             Mock WebSocket + BroadcastChannel 상태 동기화 · 티머니 T-600 MeterAdapter(모의) · 요금·거리
             규칙은 데모용 근사치입니다.
           </p>
-          <p>이음콜 파일럿 데모 · 1~3단계 (호출·배차·운행) 구현</p>
+          <p>개인적인 택시 파일럿 데모 · 1~3단계 (호출·배차·운행) 구현</p>
         </footer>
       </main>
 
