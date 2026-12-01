@@ -97,11 +97,16 @@ export function TaxiMap({
     const map = L.map(element, {
       center: [origin.location.lat, origin.location.lng],
       zoom: 14,
-      zoomControl: variant === 'passenger',
+      // 범례(좌상단)와 겹치지 않도록 확대/축소는 우상단에 둕니다.
+      zoomControl: false,
       scrollWheelZoom: variant === 'passenger',
       dragging: true,
       attributionControl: true,
     });
+
+    if (variant === 'passenger') {
+      L.control.zoom({ position: 'topright' }).addTo(map);
+    }
 
     L.tileLayer(TILE_URL, {
       maxZoom: 19,
@@ -277,7 +282,7 @@ export function TaxiMap({
       </div>
 
       {onPickOrigin && (
-        <p className="pointer-events-none absolute bottom-1.5 left-2 z-[500] rounded-md bg-slate-900/80 px-2 py-1 text-[10px] font-semibold text-white">
+        <p className="pointer-events-none absolute bottom-1.5 right-2 z-[500] rounded-md bg-slate-900/80 px-2 py-1 text-[10px] font-semibold text-white">
           지도를 누르면 출발지가 그 지점으로 바뀝니다
         </p>
       )}

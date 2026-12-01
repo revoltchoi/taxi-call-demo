@@ -8,6 +8,7 @@ import {
   MIN_SEARCH_LENGTH,
 } from '../lib/geocode';
 import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
+import { estimateFare } from '../lib/fare';
 import {
   DESTINATION_PRESETS,
   PASSENGER_LOCATION_PRESETS,
@@ -50,8 +51,15 @@ export function PassengerView() {
   const [addressMessage, setAddressMessage] = useState<string | null>(null);
 
   const trip = state.trip;
-  const estimate = trip?.estimate ?? null;
   const location = state.passengerLocation;
+  const estimate = useMemo(() => {
+    if (!state.destination) return null;
+    const active =
+      state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
+    if (active && trip?.estimate) return trip.estimate;
+    // GPS·지도로 출발지가 바뀌면 요금도 바로 다시 계산합니다.
+    return estimateFare(location.location, state.destination.location);
+  }, [state.destination, state.phase, trip, location]);
   const lastFixRef = useRef<number | null>(null);
   const lastLookupRef = useRef<string>('');
   const manualOverrideRef = useRef(false);
