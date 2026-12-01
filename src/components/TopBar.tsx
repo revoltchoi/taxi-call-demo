@@ -4,8 +4,8 @@ import { Badge, DRIVER_STATUS_LABEL, METER_STATUS_LABEL } from './ui';
 
 const VIEW_OPTIONS: { value: ViewMode; label: string; short: string }[] = [
   { value: 'BOTH', label: '양쪽 동시 보기 (데모)', short: '양쪽 동시' },
-  { value: 'PASSENGER', label: '승객 화면만', short: '승객' },
-  { value: 'DRIVER', label: '기사 화면만', short: '기사' },
+  { value: 'PASSENGER', label: '단골 승객 화면', short: '승객' },
+  { value: 'DRIVER', label: '내 단골 기사 화면', short: '기사' },
 ];
 
 const DRIVER_TONE = {
@@ -25,7 +25,9 @@ export function TopBar() {
           <span className="text-xl leading-none">🚕</span>
           <div className="leading-tight">
             <h1 className="text-sm font-extrabold tracking-tight">🚕 개인적인 택시</h1>
-            <p className="text-[10px] text-slate-400">기사용 · 승객용 · 실시간 호출·배차 데모 · T-600 어댑터</p>
+            <p className="text-[10px] text-slate-400">
+              단골 승객 ↔ 내 단골 기사 최봉기 · 1:1 프라이빗 호출 · Leaflet 지도
+            </p>
           </div>
         </div>
 

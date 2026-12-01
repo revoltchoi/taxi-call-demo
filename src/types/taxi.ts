@@ -6,11 +6,17 @@ export interface LatLng {
 }
 
 /** 지도 위의 한 지점 (출발지/도착지/기사 위치) */
+export type PlaceSource = 'preset' | 'gps' | 'map' | 'osm' | 'custom';
+
 export interface Place {
   id: string;
   name: string;
   address?: string;
   location: LatLng;
+  /** 위치를 어떻게 정했는지 (프리셋 · GPS · 지도 탭 · 장소 검색) */
+  source?: PlaceSource;
+  /** GPS 정확도 (m) — GPS 로 잡은 위치만 */
+  accuracyM?: number | null;
 }
 
 export interface VehicleInfo {

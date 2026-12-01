@@ -58,10 +58,11 @@ export default function App() {
 
         <footer className="mt-6 space-y-1 px-1 text-center text-[10px] leading-relaxed text-slate-400">
           <p>
-            Mock WebSocket + BroadcastChannel 상태 동기화 · 티머니 T-600 MeterAdapter(모의) · 요금·거리
-            규칙은 데모용 근사치입니다.
+            Mock WebSocket + BroadcastChannel 상태 동기화 · 티머니 T-600 MeterAdapter(모의) · 지도
+            Leaflet + OpenStreetMap · 주소 변환·장소 검색 Nominatim · 요금·거리 규칙은 데모용
+            근사치입니다.
           </p>
-          <p>개인적인 택시 파일럿 데모 · 1~3단계 (호출·배차·운행) 구현</p>
+          <p>개인적인 택시 파일럿 데모 · 1~3단계 (호출·배차·운행) + 실시간 지도</p>
         </footer>
       </main>
 

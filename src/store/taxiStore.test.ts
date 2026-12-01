@@ -306,3 +306,50 @@ describe('푸시 알림', () => {
     expect(store.getState().pushBanner).toBeNull();
   });
 });
+
+describe('실제 GPS 위치 · 주소 반영', () => {
+  const GPS = { lat: 37.47312, lng: 127.15678 };
+
+  it('GPS 좌표를 출발지로 반영하고 기사는 3km 이내로 따라온다', () => {
+    store.applyGpsLocation(GPS, { accuracyM: 12 });
+
+    const state = store.getState();
+    expect(state.passengerLocation.source).toBe('gps');
+    expect(state.passengerLocation.location.lat).toBeCloseTo(GPS.lat, 5);
+    expect(state.passengerLocation.location.lng).toBeCloseTo(GPS.lng, 5);
+    expect(state.passengerLocation.accuracyM).toBe(12);
+    // 역지오코딩 전에는 좌표 + 근사 동네명 폴백
+    expect(state.passengerLocation.address).toContain('37.47312');
+    expect(kmBetween(GPS, state.driver.location.location)).toBeLessThan(5);
+  });
+
+  it('역지오코딩 주소가 오면 출발지 카드와 진행 중 호출 원본에 함께 반영된다', () => {
+    store.applyGpsLocation(GPS, { accuracyM: 8 });
+    callTaxi();
+
+    store.updatePassengerAddress('경기도 하남시 위례동 위례순환로', '위례동');
+
+    const state = store.getState();
+    expect(state.passengerLocation.address).toBe('경기도 하남시 위례동 위례순환로');
+    expect(state.passengerLocation.name).toBe('위례동');
+    expect(state.trip?.origin.address).toBe('경기도 하남시 위례동 위례순환로');
+    expect(state.offer?.origin.address).toBe('경기도 하남시 위례동 위례순환로');
+  });
+
+  it('프리셋 출발지는 주소 갱신으로 이름이 바뀌지 않는다', () => {
+    store.setPassengerLocation(DEFAULT_PASSENGER_LOCATION, { source: 'preset' });
+    const before = store.getState().passengerLocation.name;
+    store.updatePassengerAddress('경기도 하남시 위례동 위례순환로', '위례동');
+    expect(store.getState().passengerLocation.name).toBe(before);
+  });
+
+  it('지도에서 고른 출발지는 source=map 으로 기록된다', () => {
+    store.setPassengerLocation(
+      { id: 'map-1', name: '지도에서 고른 위치', address: '주소 확인 중…', location: GPS },
+      { source: 'map' },
+    );
+    const state = store.getState();
+    expect(state.passengerLocation.source).toBe('map');
+    expect(kmBetween(GPS, state.driver.location.location)).toBeLessThan(5);
+  });
+});

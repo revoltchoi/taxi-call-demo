@@ -45,3 +45,78 @@
     @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold leading-none;
   }
 }
+
+/* ── Leaflet 지도 ───────────────────────────────────────────── */
+.taxi-map .leaflet-container {
+  font-family: inherit;
+  background: #e2e8f0;
+}
+
+.taxi-map-icon {
+  background: transparent;
+  border: 0;
+}
+
+.taxi-pin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+  color: #0f172a;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.35);
+}
+
+.taxi-pin--origin {
+  background: #fbbf24;
+}
+
+.taxi-pin--destination {
+  background: #10b981;
+  color: #fff;
+}
+
+.taxi-pin--driver {
+  background: #0f172a;
+  color: #fff;
+  font-size: 15px;
+}
+
+.taxi-tip {
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 0;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
+}
+
+.taxi-tip .taxi-tip-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.taxi-tip .taxi-tip-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: #475569;
+}
+
+.taxi-tip::before {
+  border-top-color: #fff !important;
+}
+
+.leaflet-control-attribution {
+  font-size: 9px;
+  background: rgba(255, 255, 255, 0.8);
+}
+
+.leaflet-bar a {
+  color: #0f172a;
+}

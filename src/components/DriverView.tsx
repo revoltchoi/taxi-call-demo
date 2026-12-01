@@ -2,6 +2,7 @@ import { useNow, useTaxi } from '../hooks/useTaxi';
 import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
 import { OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
 import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, StepBar } from './ui';
+import { TaxiMap } from './TaxiMap';
 
 const METER_BUTTONS: { status: MeterStatus; hint: string }[] = [
   { status: 'EMPTY', hint: '빈차' },
@@ -27,8 +28,11 @@ export function DriverView() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-base font-extrabold text-slate-900">기사 화면</h2>
-        <Badge tone="violet">DRIVER</Badge>
+        <h2 className="text-base font-extrabold text-slate-900">내 단골 기사 화면</h2>
+        <div className="flex items-center gap-1">
+          <Badge tone="violet">DRIVER</Badge>
+          <Badge tone="slate">1:1 프라이빗</Badge>
+        </div>
       </div>
 
       {/* 기사 상태 */}
@@ -90,9 +94,33 @@ export function DriverView() {
           </button>
         </div>
         <p className="mt-2 text-[10px] text-slate-400">
-          콜 대기 상태이고 승객과 5km 이내일 때만 호출이 들어옵니다. (현재 승객과{' '}
+          단골 승객이 5km 이내에서 호출하면 내게만 전달됩니다. (현재 승객과{' '}
           {formatKm(kmBetween(state.passengerLocation.location, state.driver.location.location))} 거리)
         </p>
+      </Card>
+
+      {/* 미니 지도: 승객 출발지 · 도착지 · 내 차량 */}
+      <Card
+        title="한눈 지도"
+        right={<Badge tone="slate">승객 출발/도착 + 내 차량</Badge>}
+      >
+        <TaxiMap
+          origin={state.passengerLocation}
+          destination={state.destination ?? state.trip?.destination ?? null}
+          driver={state.driver.location}
+          variant="driver"
+          height={210}
+          showDriverRadius={false}
+        />
+        <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px] text-slate-500">
+          <p className="truncate rounded-lg bg-slate-50 px-2 py-1.5">
+            <span className="font-bold text-amber-600">출발</span> {state.passengerLocation.name}
+          </p>
+          <p className="truncate rounded-lg bg-slate-50 px-2 py-1.5">
+            <span className="font-bold text-emerald-600">도착</span>{' '}
+            {state.destination?.name ?? state.trip?.destination.name ?? '미선택'}
+          </p>
+        </div>
       </Card>
 
       {/* T-600 미터기 */}
@@ -151,7 +179,7 @@ export function DriverView() {
       {offer && state.phase === 'REQUESTING' && (
         <Card className="animate-slideUp border-amber-400 bg-gradient-to-b from-amber-50 to-white shadow-lg">
           <div className="flex items-center justify-between">
-            <Badge tone="amber">새 호출 · 15초 카운트다운</Badge>
+            <Badge tone="amber">단골 승객 호출 · 15초 카운트다운</Badge>
             <span
               className={`text-2xl font-black tabular-nums ${
                 offerSeconds <= 5 ? 'text-rose-600' : 'text-slate-900'
@@ -169,11 +197,16 @@ export function DriverView() {
 
           <dl className="mt-3 divide-y divide-slate-100">
             <KeyValue label="출발지" value={offer.origin.name} />
+            <KeyValue label="출발지 주소" value={offer.origin.address ?? '-'} />
             <KeyValue label="도착지" value={offer.destination.name} />
             <KeyValue label="기사→승객" value={`${offer.distanceKm.toFixed(1)}km (반경 5km 이내)`} />
             <KeyValue label="예상 거리" value={formatKm(offer.estimate.roadKm)} />
             <KeyValue label="예상 요금" value={formatWon(offer.estimate.totalFare)} strong />
           </dl>
+
+          <p className="mt-2 rounded-lg bg-amber-100/70 px-2 py-1.5 text-[10px] leading-snug text-amber-800">
+            내 단골 승객에게만 전달된 1:1 호출입니다. 다른 기사에게 공개되지 않습니다.
+          </p>
 
           <div className="mt-3 grid grid-cols-[1fr_2fr] gap-1.5">
             <button type="button" className="btn-ghost py-3" onClick={() => store.rejectOffer()}>

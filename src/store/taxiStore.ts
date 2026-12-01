@@ -1,8 +1,10 @@
 import type {
   CallOffer,
   DriverStatus,
+  LatLng,
   MeterStatus,
   Place,
+  PlaceSource,
   PushBanner,
   Toast,
   ToastKind,
@@ -14,6 +16,7 @@ import type {
 } from '../types/taxi';
 import { MATCH_RADIUS_KM, MATCH_TIMEOUT_MS, OFFER_TIMEOUT_MS } from '../types/taxi';
 import { kmBetween, offsetLocation } from '../lib/geo';
+import { approximateAddress } from '../lib/geocode';
 import { estimateFare, estimatePickupMinutes } from '../lib/fare';
 import {
   DEFAULT_DRIVER,
@@ -351,34 +354,81 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       commit({ viewMode: mode }, { broadcast: false });
     },
 
-    setPassengerLocation(place: Place) {
+    /**
+     * 출발지 변경 — 프리셋 선택 / GPS / 지도 탭.
+     * 기사 위치는 데모 규칙상 새 출발지에서 3km(반경 안)로 함께 옮깁니다.
+     */
+    setPassengerLocation(
+      place: Place,
+      opts: { source?: PlaceSource; silent?: boolean; moveDriver?: boolean } = {},
+    ) {
       if (!guardOnline('현재 위치 변경')) return;
       const now = clock();
+      const nextPlace: Place = opts.source ? { ...place, source: opts.source } : place;
+      const moveDriver = opts.moveDriver !== false;
       const driverLocation: Place = {
         ...state.driver.location,
-        location: offsetLocation(place.location, 3, 47),
-        address: '위례 인근 (3km)',
+        location: moveDriver ? offsetLocation(nextPlace.location, 3, 47) : state.driver.location.location,
+        address: moveDriver ? '출발지 인근 3km 지점 (데모)' : state.driver.location.address,
       };
       const base: Partial<TaxiState> = {
-        passengerLocation: place,
+        passengerLocation: nextPlace,
         driver: { ...state.driver, location: driverLocation },
       };
       const patch =
         state.phase === 'REQUESTING' && state.trip
           ? {
               ...base,
-              trip: { ...state.trip, origin: place, estimate: estimateFare(place.location, state.trip.destination.location) },
+              trip: {
+                ...state.trip,
+                origin: nextPlace,
+                estimate: estimateFare(nextPlace.location, state.trip.destination.location),
+              },
               offer: state.offer
                 ? {
                     ...state.offer,
-                    origin: place,
-                    estimate: estimateFare(place.location, state.trip.destination.location),
+                    origin: nextPlace,
+                    estimate: estimateFare(nextPlace.location, state.trip.destination.location),
                   }
                 : null,
             }
           : base;
       commit({ ...patch, updatedAt: now });
-      toast('info', '현재 위치를 변경했습니다', place.name);
+      if (!opts.silent) toast('info', '현재 위치를 변경했습니다', nextPlace.name);
+    },
+
+    /** GPS 로 잡은 현재 위치를 출발지로 반영 (주소는 역지오코딩 결과가 오면 갱신) */
+    applyGpsLocation(
+      coords: LatLng,
+      opts: { accuracyM?: number | null; silent?: boolean } = {},
+    ) {
+      const place: Place = {
+        id: `gps-${coords.lat.toFixed(5)},${coords.lng.toFixed(5)}`,
+        name: '내 현재 위치 (GPS)',
+        address: approximateAddress(coords.lat, coords.lng),
+        location: { lat: coords.lat, lng: coords.lng },
+        source: 'gps',
+        accuracyM: opts.accuracyM ?? null,
+      };
+      store.setPassengerLocation(place, { silent: opts.silent ?? true, source: 'gps' });
+    },
+
+    /** 역지오코딩으로 찾은 한국식 주소를 출발지(카드·운행 원본)에 반영 */
+    updatePassengerAddress(address: string, shortName?: string) {
+      const current = state.passengerLocation;
+      const canRename = current.source === 'gps' || current.source === 'map';
+      const name = shortName && canRename ? shortName : current.name;
+      if (current.address === address && current.name === name) return;
+
+      const nextPlace: Place = { ...current, address, name };
+      const patch: Partial<TaxiState> = { passengerLocation: nextPlace };
+      if (state.trip && state.phase === 'REQUESTING') {
+        patch.trip = { ...state.trip, origin: { ...state.trip.origin, address, name } };
+      }
+      if (state.offer) {
+        patch.offer = { ...state.offer, origin: { ...state.offer.origin, address, name } };
+      }
+      commit(patch);
     },
 
     setDestination(place: Place | null) {
@@ -591,7 +641,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         },
       });
 
-      toast('warn', '다른 기사가 먼저 수락했습니다', `${OTHER_DRIVER.name} · ${OTHER_DRIVER.vehicle.plate}`);
+      toast('warn', '이미 다른 운행이 배정되었습니다', `${OTHER_DRIVER.name} · ${OTHER_DRIVER.vehicle.plate}`);
       notify('다른 기사가 배정되었습니다', `${OTHER_DRIVER.vehicle.plate} · 약 4분 후 도착`);
     },
 

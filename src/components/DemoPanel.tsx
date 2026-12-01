@@ -56,20 +56,24 @@ export function DemoPanel() {
           ))}
         </div>
         <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
-          빈차(AVAILABLE) + 5km 이내일 때만 호출 카드가 뜹니다. 호출 중 거리를 5km 밖으로 옮기면
-          호출 카드가 닫힙니다.
+          빈차(AVAILABLE) + 5km 이내일 때만 호출 카드가 뜨고, 지도 위 기사 마커·5km 반경 원도 함께
+          움직입니다. 호출 중 거리를 5km 밖으로 옮기면 호출 카드가 닫힙니다.
         </p>
       </Card>
 
       <Card title="예외 상황">
         <button
           type="button"
-          className="btn-ghost w-full py-2.5 text-xs"
+          className="btn-ghost w-full py-2.5 text-xs text-slate-500"
           disabled={state.phase !== 'REQUESTING'}
           onClick={() => store.simulateOtherDriverAccept()}
         >
-          다른 기사 먼저 수락 (중복 수락 방지)
+          예외 시뮬: 이미 다른 운행 배정됨
         </button>
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
+          1:1 프라이빗 호출에서는 나오지 않아야 하는 예외 케이스 검사용입니다. 실행하면 승객은 다른
+          기사 배정 상태를, 내 화면은 조작 불가 상태를 보게 됩니다.
+        </p>
         <div className="mt-3 space-y-3">
           <Switch
             label="네트워크 끊김 시뮬레이션"
@@ -101,7 +105,7 @@ export function DemoPanel() {
 
       <Card title="시나리오 가이드">
         <ol className="list-inside list-decimal space-y-1 text-[11px] leading-relaxed text-slate-600">
-          <li>도착지를 고르고 [호출하기]</li>
+          <li>도착지를 고르고 [내 단골 기사님 호출]</li>
           <li>기사 화면에서 15초 안에 [수락]</li>
           <li>[승객 탑승 완료] → [목적지 도착 및 하차 완료]</li>
           <li>영수증 확인 후 [다시 콜 대기]</li>
