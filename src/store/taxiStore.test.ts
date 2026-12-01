@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTaxiStore, resolveCallBlock } from './taxiStore';
 import { DESTINATION_PRESETS, DEFAULT_PASSENGER_LOCATION, DRIVER_LOCATION_PRESETS } from '../data/places';
 import { kmBetween } from '../lib/geo';
-import { memoForUser, memoKeyFor } from '../lib/memo';
+import { memoForUser, memoKeyFor, MEMO_STORAGE_KEY } from '../lib/memo';
+import { BLOCK_STORAGE_KEY } from '../lib/block';
+import { PROFILE_STORAGE_KEY } from '../lib/profile';
 import { MATCH_TIMEOUT_MS, OFFER_TIMEOUT_MS } from '../types/taxi';
 
 let clock: number;
@@ -838,11 +840,42 @@ describe('기사 전용 조용한 차단 (shadow block)', () => {
     expect(store.getState().phase).toBe('REQUESTING');
   });
 
-  it('데모 초기화 후에도 차단 목록은 유지된다', () => {
+  it('데모 초기화 시 차단 목록과 오늘 실적도 초기화된다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+
+    // 오늘 실적 1건 만들기
+    callTaxi();
+    store.acceptOffer();
+    store.boardPassenger();
+    store.completeTrip();
+    expect(store.getState().today.trips).toBe(1);
+
+    store.setPassengerBlocked(store.getState().passenger, true);
+    expect(store.getState().blockedPassengerKeys).toHaveLength(1);
+    expect(localStorage.getItem(BLOCK_STORAGE_KEY)).not.toBeNull();
+
+    store.reset();
+
+    const state = store.getState();
+    expect(state.phase).toBe('IDLE');
+    expect(state.trip).toBeNull();
+    expect(state.today).toEqual({ trips: 0, earnings: 0 });
+    expect(state.blockedPassengerKeys).toEqual([]);
+    // 저장된 차단 목록도 함께 지워, 새로 열어도 차단이 남지 않는다
+    expect(localStorage.getItem(BLOCK_STORAGE_KEY)).toBeNull();
+
+    expect(callTaxi()).toBe(true);
+    expect(store.getState().offer).not.toBeNull();
+  });
+
+  it('데모 초기화를 누르면 완료 토스트로 알려 준다', () => {
     store.setPassengerBlocked(store.getState().passenger, true);
     store.reset();
-    expect(store.getState().blockedPassengerKeys).toHaveLength(1);
-    expect(callTaxi()).toBe(false);
+
+    const last = store.getState().toasts.at(-1);
+    expect(last?.kind).toBe('info');
+    expect(last?.title).toBe('데모를 초기화했어요');
+    expect(last?.message).toContain('차단 목록');
   });
 
   it('차단 목록은 새로 열어도 유지된다', () => {
@@ -854,5 +887,59 @@ describe('기사 전용 조용한 차단 (shadow block)', () => {
     second.setDestination(DESTINATION_PRESETS[0]);
     expect(second.requestTaxi()).toBe(false);
     expect(second.getState().callBlock?.code).toBe('DRIVER_ABSENT');
+  });
+});
+
+describe('프로필·메모까지 전체 비우기 (resetAll)', () => {
+  it('프로필·메모·차단 목록과 localStorage 저장값을 모두 지운다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+
+    store.setPassengerProfile({ name: '봉기', phone: '010-2851-9869' });
+    store.setPassengerMemo(store.getState().passenger, '위례 정문에서 타요');
+    store.setPassengerBlocked(store.getState().passenger, true);
+    expect(localStorage.getItem(PROFILE_STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(MEMO_STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(BLOCK_STORAGE_KEY)).not.toBeNull();
+
+    store.resetAll();
+
+    const state = store.getState();
+    expect(state.passengerProfile).toBeNull();
+    expect(state.passengerMemos).toEqual({});
+    expect(state.blockedPassengerKeys).toEqual([]);
+    expect(state.passenger.name).toBe('봉기 님');
+    expect(state.today).toEqual({ trips: 0, earnings: 0 });
+    expect(localStorage.getItem(PROFILE_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(MEMO_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(BLOCK_STORAGE_KEY)).toBeNull();
+  });
+
+  it('첫 실행 등록 모달이 다시 뜨도록 되돌린다', () => {
+    store.setPassengerProfile({ name: '봉기', phone: '010-2851-9869' });
+    // 모달 노출 조건: 프로필이 없고 '나중에'로 닫지 않았을 때
+    expect(Boolean(store.getState().passengerProfile) || store.getState().profilePromptDismissed).toBe(true);
+
+    store.resetAll();
+
+    const state = store.getState();
+    expect(!state.passengerProfile && !state.profilePromptDismissed).toBe(true);
+  });
+
+  it('전체 비우기 뒤에는 새로 열어도 저장값이 되살아나지 않는다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    store.setPassengerProfile({ name: '봉기', phone: '010-2851-9869' });
+    store.setPassengerMemo(store.getState().passenger, '메모');
+    store.resetAll();
+
+    const reopened = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    const state = reopened.getState();
+    expect(state.passengerProfile).toBeNull();
+    expect(state.passengerMemos).toEqual({});
+    expect(state.passenger.name).toBe('봉기 님');
+  });
+
+  it('전체 비우기도 완료 토스트를 띄운다', () => {
+    store.resetAll();
+    expect(store.getState().toasts.at(-1)?.title).toBe('프로필·메모까지 모두 비웠어요');
   });
 });

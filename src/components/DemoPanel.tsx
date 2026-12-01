@@ -180,6 +180,17 @@ export function DemoPanel() {
             데모 초기화
           </button>
         </div>
+        <button
+          type="button"
+          className="mt-1.5 w-full rounded-lg px-2 py-1.5 text-[10px] font-semibold text-slate-400 underline decoration-slate-300 underline-offset-2 transition hover:text-rose-600 hover:decoration-rose-300"
+          onClick={() => store.resetAll()}
+        >
+          프로필·메모까지 전체 비우기
+        </button>
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-400">
+          [데모 초기화]는 운행 상태·오늘 실적·차단 목록을, [전체 비우기]는 승객 프로필·단골 메모·차단
+          목록까지 브라우저 저장값째 지워 첫 실행 등록 모달부터 다시 시작합니다.
+        </p>
         <p className="mt-2 text-[10px] text-slate-400">
           현재 기사 거리 {formatKm(driverKm)} · 기사 상태 {state.driver.status}
         </p>

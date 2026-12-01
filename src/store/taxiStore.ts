@@ -335,6 +335,16 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
     };
   }
 
+  /** 현재 탭 상태를 다른 탭에 그대로 알립니다 (화면 전환·토스트 제외) */
+  function broadcast() {
+    if (!channel || !state.online) return;
+    try {
+      channel.postMessage({ type: 'state', state: broadcastPayload(state) });
+    } catch {
+      /* 직렬화 실패는 무시 */
+    }
+  }
+
   function commit(patch: Partial<TaxiState>, opts: { broadcast?: boolean } = {}) {
     state = {
       ...state,
@@ -1245,8 +1255,44 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       toast(kind, title, message);
     },
 
-    /** 데모 초기화 */
+    /**
+     * 데모 초기화 — 운행 상태·오늘 실적·차단 목록을 기본값으로 돌립니다.
+     * 차단 목록은 localStorage 에도 남아 있으므로 함께 지워, 차단 테스트 뒤 바로 정상 상태로
+     * 복귀할 수 있게 합니다. 승객 프로필·기사 메모는 사용자 설정이라 유지합니다.
+     */
     reset() {
+      const keep = {
+        viewMode: state.viewMode,
+        pushEnabled: state.pushEnabled,
+        pushPermission: state.pushPermission,
+      };
+      writeStoredBlocks([]);
+      state = {
+        ...createInitialState(clock()),
+        ...keep,
+        passengerProfile: state.passengerProfile,
+        passenger: passengerWithProfile(state.passengerProfile),
+        passengerMemos: state.passengerMemos,
+        profilePromptDismissed: state.profilePromptDismissed,
+        revision: state.revision + 1,
+      };
+      emit();
+      broadcast();
+      toast(
+        'info',
+        '데모를 초기화했어요',
+        '운행 상태, 오늘 실적, 차단 목록을 기본값으로 돌렸습니다.',
+      );
+    },
+
+    /**
+     * 프로필·메모까지 전체 비우기 — 승객 프로필·단골 메모·차단 목록과 localStorage 저장값을
+     * 모두 지워, 처음 실행한 것처럼 첫 실행 등록 모달부터 다시 테스트할 수 있게 합니다.
+     */
+    resetAll() {
+      writeStoredProfile(null);
+      writeStoredMemos({});
+      writeStoredBlocks([]);
       const keep = {
         viewMode: state.viewMode,
         pushEnabled: state.pushEnabled,
@@ -1255,22 +1301,15 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       state = {
         ...createInitialState(clock()),
         ...keep,
-        today: state.today,
-        // 승객 프로필·기사 메모는 사용자 설정이라 데모 초기화에서도 유지합니다.
-        passengerProfile: state.passengerProfile,
-        passenger: passengerWithProfile(state.passengerProfile),
-        passengerMemos: state.passengerMemos,
-        blockedPassengerKeys: state.blockedPassengerKeys,
-        profilePromptDismissed: state.profilePromptDismissed,
+        revision: state.revision + 1,
       };
       emit();
-      if (channel && state.online) {
-        try {
-          channel.postMessage({ type: 'state', state: broadcastPayload(state) });
-        } catch {
-          /* noop */
-        }
-      }
+      broadcast();
+      toast(
+        'info',
+        '프로필·메모까지 모두 비웠어요',
+        '처음 실행 상태로 돌아가 첫 실행 등록 모달부터 다시 테스트할 수 있습니다.',
+      );
     },
 
     destroy() {
