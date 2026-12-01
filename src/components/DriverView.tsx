@@ -4,7 +4,7 @@ import { telHref } from '../lib/profile';
 import { DRIVER_LOCATION_PRESETS, DRIVER_QUICK_DISTANCES } from '../data/places';
 import { MATCH_RADIUS_KM, OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
 import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, StepBar } from './ui';
-import { PassengerMemoCard, PassengerMemoNote } from './PassengerMemo';
+import { PassengerMemoCard, PassengerMemoEditor, PassengerMemoNote } from './PassengerMemo';
 import { TaxiMap } from './TaxiMap';
 
 const METER_BUTTONS: { status: MeterStatus; hint: string }[] = [
@@ -387,7 +387,9 @@ export function DriverView() {
             {trip.completedAt && <KeyValue label="하차 시각" value={formatClock(trip.completedAt)} />}
           </dl>
 
-          <PassengerMemoNote user={trip.passenger} className="mt-2" />
+          {state.phase !== 'COMPLETED' && (
+            <PassengerMemoNote user={trip.passenger} className="mt-2" />
+          )}
 
           <div className="mt-3 flex flex-col gap-1.5">
             {state.phase === 'MATCHED' && (
@@ -415,6 +417,11 @@ export function DriverView() {
                 <div className="rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-700">
                   결제 완료 · {formatWon(trip.finalFare ?? trip.estimate.totalFare)}
                 </div>
+                <PassengerMemoEditor
+                  user={trip.passenger}
+                  title="운행 완료 · 단골 메모"
+                  hint="이번 운행에서 알게 된 점을 남겨 두면 다음 호출 때 호출 카드에 바로 보입니다. 입력하지 않고 [다시 콜 대기]를 눌러 건너뛸 수도 있어요."
+                />
                 <button type="button" className="btn-primary w-full py-3.5" onClick={() => store.resetToIdle()}>
                   다시 콜 대기
                 </button>

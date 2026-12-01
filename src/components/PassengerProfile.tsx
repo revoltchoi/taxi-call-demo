@@ -125,7 +125,7 @@ export function PassengerProfileModal() {
           </div>
         </div>
         <p className="mt-2 text-center text-[10px] text-slate-400">
-          [기본값으로 바로 체험]은 봉기 님 정보(봉기 님 · 010-2851-9869)로 바로 등록합니다.
+          [기본값으로 바로 체험]은 봉기 님 · 010-2851-9869 정보로 바로 등록합니다.
         </p>
       </div>
     </div>

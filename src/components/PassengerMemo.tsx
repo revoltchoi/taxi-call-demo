@@ -28,6 +28,80 @@ export function PassengerMemoNote({
   );
 }
 
+/**
+ * 승객 한 명의 단골 메모 입력란 (기사 전용).
+ * 운행 완료 요약 화면과 기사 설정 카드에서 함께 씁니다.
+ */
+export function PassengerMemoEditor({
+  user,
+  title = '이 승객 단골 메모',
+  hint,
+  className = '',
+}: {
+  user?: User | null;
+  title?: string;
+  hint?: string;
+  className?: string;
+}) {
+  const { state, store } = useTaxi();
+  const key = memoKeyFor(user ?? null);
+  const saved = memoForUser(state.passengerMemos, user);
+  const [draft, setDraft] = useState(saved);
+
+  useEffect(() => {
+    setDraft(saved);
+  }, [key, saved]);
+
+  if (!user || !key) return null;
+  const dirty = draft.trim() !== saved;
+
+  return (
+    <div className={`rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 ${className}`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-bold text-amber-800">📝 {title}</p>
+        <span className="truncate text-[10px] font-semibold text-amber-700">
+          {user.name} · {user.phone ?? '연락처 미등록'}
+        </span>
+      </div>
+      <textarea
+        value={draft}
+        maxLength={MEMO_MAX_LENGTH}
+        onChange={(event) => setDraft(event.target.value)}
+        rows={2}
+        placeholder="예: 위례 스타필드 정문 쪽에서 타요 · 짐이 많아 트렁크 필요"
+        aria-label={`${user.name} 단골 메모 입력`}
+        className="mt-1 w-full resize-y rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-[12px] leading-snug outline-none focus:border-amber-400"
+      />
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <span className="text-[10px] text-amber-700/80">
+          {draft.length}/{MEMO_MAX_LENGTH}자 · 이 브라우저에만 저장
+        </span>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            className="btn-ghost px-2.5 py-1.5 text-[11px] text-slate-500 disabled:opacity-40"
+            disabled={!saved || dirty}
+            onClick={() => store.setPassengerMemo(user, '')}
+          >
+            메모 지우기
+          </button>
+          <button
+            type="button"
+            className="btn-primary px-3 py-1.5 text-[11px] disabled:opacity-40"
+            disabled={!dirty}
+            onClick={() => {
+              if (store.setPassengerMemo(user, draft)) setDraft(draft.trim());
+            }}
+          >
+            메모 저장
+          </button>
+        </div>
+      </div>
+      {hint && <p className="mt-1.5 text-[10px] leading-relaxed text-amber-800/90">{hint}</p>}
+    </div>
+  );
+}
+
 /** 기사 화면 — 단골 승객별 메모 작성·수정 */
 export function PassengerMemoCard() {
   const { state, store } = useTaxi();
@@ -56,14 +130,6 @@ export function PassengerMemoCard() {
   }, [state.trip?.passenger, candidates, selectedKey]);
 
   const selected = candidates.find((user) => memoKeyFor(user) === activeKey) ?? null;
-  const savedMemo = memoForUser(state.passengerMemos, selected);
-  const [draft, setDraft] = useState(savedMemo);
-
-  useEffect(() => {
-    setDraft(savedMemo);
-  }, [activeKey, savedMemo]);
-
-  const dirty = draft.trim() !== savedMemo;
 
   return (
     <Card
@@ -92,47 +158,12 @@ export function PassengerMemoCard() {
 
       {selected ? (
         <>
-          <p className="mt-2 text-[10px] text-slate-400">
-            {selected.name} · {selected.phone ?? '연락처 미등록'} · 승객 ID {selected.id}
-          </p>
-          <textarea
-            value={draft}
-            maxLength={MEMO_MAX_LENGTH}
-            onChange={(event) => setDraft(event.target.value)}
-            rows={3}
-            placeholder="예: 위례 스타필드 정문 쪽에서 타요 · 짐이 많아 트렁크 필요"
-            aria-label={`${selected.name} 단골 메모`}
-            className="mt-1 w-full resize-y rounded-xl border border-slate-200 px-3 py-2 text-[12px] leading-snug outline-none focus:border-amber-400"
+          <p className="mt-2 text-[10px] text-slate-400">승객 ID {selected.id}</p>
+          <PassengerMemoEditor
+            user={selected}
+            className="mt-1"
+            hint="운행을 마친 뒤 요약 화면에서도 바로 남길 수 있어요. 저장한 메모는 이 승객이 다시 호출할 때 호출 카드·배차·운행 화면 위에 표시됩니다."
           />
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-slate-400">
-              {draft.length}/{MEMO_MAX_LENGTH}자 · 이 브라우저에만 저장
-            </span>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                className="btn-ghost px-3 py-1.5 text-[11px] text-slate-400 disabled:opacity-40"
-                disabled={!savedMemo || dirty}
-                onClick={() => store.setPassengerMemo(selected, '')}
-              >
-                메모 지우기
-              </button>
-              <button
-                type="button"
-                className="btn-primary px-3 py-1.5 text-[11px] disabled:opacity-40"
-                disabled={!dirty}
-                onClick={() => {
-                  if (store.setPassengerMemo(selected, draft)) setDraft(draft.trim());
-                }}
-              >
-                메모 저장
-              </button>
-            </div>
-          </div>
-          <p className="mt-2 rounded-lg bg-slate-50 px-2 py-1.5 text-[10px] leading-relaxed text-slate-500">
-            저장한 메모는 이 승객이 다시 호출할 때 <b>호출 카드</b>와 <b>배차·운행 화면</b> 위에
-            바로 표시됩니다.
-          </p>
         </>
       ) : (
         <p className="mt-2 text-[11px] text-slate-400">메모를 남길 승객이 없습니다.</p>

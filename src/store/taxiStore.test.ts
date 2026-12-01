@@ -722,3 +722,40 @@ describe('단골 승객 메모 (기사 전용)', () => {
     expect(memoForUser(second.getState().passengerMemos, second.getState().passenger)).toBe('새벽 공항 콜');
   });
 });
+
+describe('운행 완료 화면에서 남기는 단골 메모', () => {
+  it('완료 후 저장한 메모가 같은 승객의 다음 호출 카드에 그대로 보인다', () => {
+    callTaxi();
+    store.acceptOffer();
+    store.boardPassenger();
+    store.completeTrip();
+    expect(store.getState().phase).toBe('COMPLETED');
+
+    const passenger = store.getState().trip!.passenger;
+    expect(store.setPassengerMemo(passenger, '강남역 10번 출구에서 내림')).toBe(true);
+
+    // 다시 콜 대기 → 같은 승객이 재호출 → 호출 카드에 메모 유지
+    store.resetToIdle();
+    expect(store.requestTaxi()).toBe(true);
+    const state = store.getState();
+    expect(state.phase).toBe('REQUESTING');
+    expect(memoForUser(state.passengerMemos, state.trip?.passenger)).toBe('강남역 10번 출구에서 내림');
+
+    store.acceptOffer();
+    expect(memoForUser(store.getState().passengerMemos, store.getState().trip?.passenger)).toBe(
+      '강남역 10번 출구에서 내림',
+    );
+  });
+
+  it('메모를 남기지 않고 [다시 콜 대기]만 눌러도 문제없이 다음 호출을 받는다', () => {
+    callTaxi();
+    store.acceptOffer();
+    store.boardPassenger();
+    store.completeTrip();
+    store.resetToIdle();
+
+    expect(store.getState().phase).toBe('IDLE');
+    expect(store.getState().passengerMemos).toEqual({});
+    expect(store.requestTaxi()).toBe(true);
+  });
+});

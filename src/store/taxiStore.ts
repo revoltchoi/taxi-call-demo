@@ -493,7 +493,9 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       status !== 'AVAILABLE'
         ? callBlockForDriverStatus({ ...state, ...patch })
         : null;
+    let closedPendingCall = false;
     if (blockedByStatus && state.phase === 'REQUESTING' && state.trip) {
+      closedPendingCall = true;
       patch.phase = 'CANCELED';
       patch.trip = {
         ...state.trip,
@@ -519,7 +521,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
 
     commit(patch);
 
-    if (blockedByStatus) {
+    if (closedPendingCall && blockedByStatus) {
       toast('warn', blockedByStatus.message, '대기 중이던 호출을 닫았습니다. 기사님이 빈차가 되면 다시 호출해 주세요.');
     }
     if (reason) toast('info', reason);
