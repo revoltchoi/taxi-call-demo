@@ -620,14 +620,16 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
 
       const now = clock();
       const fare = state.trip.estimate.totalFare;
+      const tripsToday = state.today.trips + 1;
+      const earningsToday = state.today.earnings + fare;
       commit({
         phase: 'COMPLETED',
         driver: { ...state.driver, status: 'AVAILABLE' },
         meter: { ...state.meter, status: 'EMPTY', syncedAt: now },
         trip: { ...state.trip, status: 'COMPLETED', completedAt: now, finalFare: fare },
-        today: { trips: state.today.trips + 1, earnings: state.today.earnings + fare },
+        today: { trips: tripsToday, earnings: earningsToday },
       });
-      toast('success', '운행을 완료했습니다', `${fare.toLocaleString('ko-KR')}원 · 오늘 ${state.today.trips + 1}건`);
+      toast('success', '운행을 완료했습니다', `${fare.toLocaleString('ko-KR')}원 · 오늘 ${tripsToday}건`);
       notify('운행 완료', `결제 금액 ${fare.toLocaleString('ko-KR')}원`);
       return true;
     },

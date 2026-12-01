@@ -44,11 +44,11 @@ export function offsetLocation(origin: LatLng, distanceKm: number, bearingDeg = 
   };
 }
 
-/** 1.24km / 850m 처럼 보기 좋게 */
+/** 1.2km / 850m 처럼 보기 좋게 */
 export function formatKm(km: number): string {
   if (!Number.isFinite(km)) return '-';
   if (km < 1) return `${Math.round(km * 1000)}m`;
-  return `${km.toFixed(km < 10 ? 1 : 0)}km`;
+  return `${km.toFixed(1)}km`;
 }
 
 export function formatWon(won: number): string {
