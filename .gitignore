@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-single/
+.DS_Store
+*.local
+.vite/
+coverage/
+
+# 실행 환경(샌드박스) 전용 보조 파일
+scripts/localhost-shim.cjs

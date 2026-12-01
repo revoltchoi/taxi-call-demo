@@ -1,0 +1,286 @@
+import { useNow, useTaxi } from '../hooks/useTaxi';
+import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
+import { OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
+import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, StepBar } from './ui';
+
+const METER_BUTTONS: { status: MeterStatus; hint: string }[] = [
+  { status: 'EMPTY', hint: '빈차' },
+  { status: 'RESERVED', hint: '예약' },
+  { status: 'DRIVING', hint: '주행' },
+  { status: 'OFF_DUTY', hint: '휴무' },
+];
+
+export function DriverView() {
+  const { state, store } = useTaxi();
+  const now = useNow(200);
+  const trip = state.trip;
+  const offer = state.offer;
+
+  const offerRemainingMs = offer ? offer.expiresAt - now : 0;
+  const offerRatio = offer ? Math.max(0, Math.min(1, offerRemainingMs / OFFER_TIMEOUT_MS)) : 0;
+  const busy = state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
+  const offerSeconds = Math.max(0, Math.ceil(offerRemainingMs / 1000));
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-base font-extrabold text-slate-900">기사 화면</h2>
+        <Badge tone="violet">DRIVER</Badge>
+      </div>
+
+      {/* 기사 상태 */}
+      <Card
+        step="1"
+        title="기사 상태"
+        right={
+          <Badge
+            tone={
+              state.driver.status === 'OFFLINE'
+                ? 'slate'
+                : state.driver.status === 'AVAILABLE'
+                  ? 'green'
+                  : state.driver.status === 'MATCHED'
+                    ? 'amber'
+                    : 'blue'
+            }
+          >
+            {DRIVER_STATUS_LABEL[state.driver.status]} · {state.driver.status}
+          </Badge>
+        }
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-slate-900 text-xl">
+            🚖
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-slate-900">{state.driver.name}</p>
+            <p className="text-[11px] text-slate-500">
+              {state.driver.vehicle.plate} · {state.driver.vehicle.model} · {state.driver.vehicle.color}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+          <button
+            type="button"
+            onClick={() => store.setDriverStatus('OFFLINE')}
+            disabled={busy}
+            className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+              state.driver.status === 'OFFLINE'
+                ? 'bg-white text-slate-900 shadow'
+                : 'text-slate-500 hover:text-slate-800'
+            } disabled:opacity-40`}
+          >
+            휴식 (OFFLINE)
+          </button>
+          <button
+            type="button"
+            onClick={() => store.setDriverStatus('AVAILABLE')}
+            disabled={busy}
+            className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+              state.driver.status === 'AVAILABLE'
+                ? 'bg-emerald-500 text-white shadow'
+                : 'text-slate-500 hover:text-slate-800'
+            } disabled:opacity-40`}
+          >
+            콜 대기 (AVAILABLE)
+          </button>
+        </div>
+        <p className="mt-2 text-[10px] text-slate-400">
+          콜 대기 상태이고 승객과 5km 이내일 때만 호출이 들어옵니다. (현재 승객과{' '}
+          {formatKm(kmBetween(state.passengerLocation.location, state.driver.location.location))} 거리)
+        </p>
+      </Card>
+
+      {/* T-600 미터기 */}
+      <Card
+        title="티머니 T-600 미터기 (데모 어댑터)"
+        right={<Badge tone="violet">{state.meter.status}</Badge>}
+      >
+        <div className="grid grid-cols-4 gap-1.5">
+          {METER_BUTTONS.map((button) => {
+            const active = state.meter.status === button.status;
+            return (
+              <button
+                key={button.status}
+                type="button"
+                disabled={!state.online}
+                onClick={() => void store.setMeterStatus(button.status)}
+                aria-pressed={active}
+                className={`rounded-xl border px-2 py-2 text-center transition ${
+                  active
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
+                }`}
+              >
+                <span className="block text-[13px] font-bold">{METER_STATUS_LABEL[button.status]}</span>
+                <span className={`block text-[9px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                  {button.status}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
+          MeterAdapter 인터페이스 + MockTmoneyT600Adapter · 미터기 버튼이 기사 상태와 양방향으로
+          연동됩니다. (4단계 실물 연동 시 구현체만 교체)
+        </p>
+      </Card>
+
+      {state.driverNotice && (
+        <div className="animate-slideUp flex items-start justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2.5">
+          <div>
+            <p className="text-xs font-bold text-rose-700">알림</p>
+            <p className="text-[11px] text-rose-600">{state.driverNotice}</p>
+          </div>
+          <button
+            type="button"
+            className="text-[11px] font-bold text-rose-400 hover:text-rose-600"
+            onClick={() => store.dismissDriverNotice()}
+            aria-label="알림 닫기"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* 호출 카드 */}
+      {offer && state.phase === 'REQUESTING' && (
+        <Card className="animate-slideUp border-amber-400 bg-gradient-to-b from-amber-50 to-white shadow-lg">
+          <div className="flex items-center justify-between">
+            <Badge tone="amber">새 호출 · 15초 카운트다운</Badge>
+            <span
+              className={`text-2xl font-black tabular-nums ${
+                offerSeconds <= 5 ? 'text-rose-600' : 'text-slate-900'
+              }`}
+            >
+              {offerSeconds}초
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-amber-200">
+            <div
+              className="h-full bg-amber-500 transition-[width] duration-200"
+              style={{ width: `${offerRatio * 100}%` }}
+            />
+          </div>
+
+          <dl className="mt-3 divide-y divide-slate-100">
+            <KeyValue label="출발지" value={offer.origin.name} />
+            <KeyValue label="도착지" value={offer.destination.name} />
+            <KeyValue label="기사→승객" value={`${offer.distanceKm.toFixed(1)}km (반경 5km 이내)`} />
+            <KeyValue label="예상 거리" value={formatKm(offer.estimate.roadKm)} />
+            <KeyValue label="예상 요금" value={formatWon(offer.estimate.totalFare)} strong />
+          </dl>
+
+          <div className="mt-3 grid grid-cols-[1fr_2fr] gap-1.5">
+            <button type="button" className="btn-ghost py-3" onClick={() => store.rejectOffer()}>
+              거절
+            </button>
+            <button type="button" className="btn-primary py-3" onClick={() => store.acceptOffer()}>
+              수락
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {/* 대기 중이지만 호출이 없는 경우 안내 */}
+      {state.phase === 'REQUESTING' && !offer && state.online && (
+        <Card className="border-dashed">
+          <p className="text-sm font-semibold text-slate-700">호출 대기 중</p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {state.driver.status !== 'AVAILABLE'
+              ? '기사 상태가 콜 대기(AVAILABLE)가 아니어서 호출을 받지 못했습니다.'
+              : '승객과 5km 넘게 떨어져 있어 호출이 오지 않았습니다. 데모 패널에서 거리를 5km 이내로 조절해 보세요.'}
+          </p>
+          <div className="mt-2 flex gap-1.5">
+            <button type="button" className="btn-ghost flex-1 py-2 text-xs" onClick={() => store.setDriverStatus('AVAILABLE')}>
+              콜 대기로 전환
+            </button>
+            <button type="button" className="btn-ghost flex-1 py-2 text-xs" onClick={() => store.setDriverDistanceKm(3)}>
+              3km로 이동
+            </button>
+          </div>
+        </Card>
+      )}
+
+      {state.phase !== 'IDLE' && <StepBar phase={state.phase} />}
+
+      {/* 운행 진행 */}
+      {trip && trip.status !== 'REQUESTING' && (
+        <Card
+          title="진행 중인 운행"
+          right={
+            <Badge tone={trip.otherDriver ? 'rose' : 'blue'}>
+              {trip.otherDriver ? '다른 기사 배정' : trip.status}
+            </Badge>
+          }
+        >
+          <dl className="divide-y divide-slate-100">
+            <KeyValue label="출발" value={trip.origin.name} />
+            <KeyValue label="도착지" value={trip.destination.name} />
+            <KeyValue label="예상 거리" value={formatKm(trip.estimate.roadKm)} />
+            <KeyValue label="요금" value={formatWon(trip.finalFare ?? trip.estimate.totalFare)} strong />
+            <KeyValue label="배차 시각" value={trip.matchedAt ? formatClock(trip.matchedAt) : '-'} />
+            {trip.boardedAt && <KeyValue label="탑승 시각" value={formatClock(trip.boardedAt)} />}
+            {trip.completedAt && <KeyValue label="하차 시각" value={formatClock(trip.completedAt)} />}
+          </dl>
+
+          <div className="mt-3 flex flex-col gap-1.5">
+            {state.phase === 'MATCHED' && (
+              <button
+                type="button"
+                className="btn-primary w-full py-3.5"
+                disabled={trip.otherDriver}
+                onClick={() => store.boardPassenger()}
+              >
+                승객 탑승 완료
+              </button>
+            )}
+            {state.phase === 'IN_PROGRESS' && (
+              <button
+                type="button"
+                className="btn-dark w-full py-3.5"
+                disabled={trip.otherDriver}
+                onClick={() => store.completeTrip()}
+              >
+                목적지 도착 및 하차 완료
+              </button>
+            )}
+            {state.phase === 'COMPLETED' && (
+              <>
+                <div className="rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-700">
+                  결제 완료 · {formatWon(trip.finalFare ?? trip.estimate.totalFare)}
+                </div>
+                <button type="button" className="btn-primary w-full py-3.5" onClick={() => store.resetToIdle()}>
+                  다시 콜 대기
+                </button>
+              </>
+            )}
+            {(state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS') && trip.otherDriver && (
+              <p className="text-center text-[11px] text-slate-400">
+                다른 기사에게 배정된 호출이라 조작할 수 없습니다.
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {/* 오늘 실적 */}
+      <Card title="오늘 운행 실적">
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+            <p className="text-[10px] text-slate-400">운행 건수</p>
+            <p className="text-xl font-black text-slate-900">{state.today.trips}건</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 px-3 py-2.5">
+            <p className="text-[10px] text-slate-400">예상 수익</p>
+            <p className="text-xl font-black text-slate-900">{formatWon(state.today.earnings)}</p>
+          </div>
+        </div>
+        <p className="mt-2 text-[10px] text-slate-400">
+          하차 완료 시 건수·수익이 누적되고, 미터기는 빈차로 돌아갑니다.
+        </p>
+      </Card>
+    </div>
+  );
+}
