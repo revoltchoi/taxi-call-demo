@@ -8,6 +8,7 @@ import { DemoPanel } from './components/DemoPanel';
 import { Toasts } from './components/Toasts';
 import { PushBanner } from './components/PushBanner';
 import { MatchDelayModal } from './components/MatchDelayModal';
+import { PassengerProfileModal } from './components/PassengerProfile';
 
 function OfflineBanner() {
   const { store } = useTaxi();
@@ -67,6 +68,7 @@ export default function App() {
       </main>
 
       <MatchDelayModal />
+      {state.viewMode !== 'DRIVER' && <PassengerProfileModal />}
       <PushBanner />
       <Toasts />
     </div>

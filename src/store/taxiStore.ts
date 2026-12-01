@@ -1,8 +1,11 @@
 import type {
+  CallBlock,
   CallOffer,
   DriverStatus,
   LatLng,
   MeterStatus,
+  PassengerMemos,
+  PassengerProfile,
   Place,
   PlaceSource,
   PassengerSlot,
@@ -34,6 +37,14 @@ import {
   type PushPermission,
 } from '../services/notifications';
 import { driverStatusForMeter, meterStatusForDriver } from '../services/meterAdapter';
+import { readStoredProfile, sanitizeProfile, writeStoredProfile } from '../lib/profile';
+import { memoKeyFor, readStoredMemos, withMemo, writeStoredMemos } from '../lib/memo';
+
+/** 승객 프로필(이름·연락처)을 손님 A 사용자에 반영 */
+export function passengerWithProfile(profile: PassengerProfile | null): User {
+  if (!profile) return PASSENGER;
+  return { ...PASSENGER, name: profile.name, phone: profile.phone };
+}
 
 export interface DriverSession extends User {
   status: DriverStatus;
@@ -55,6 +66,12 @@ export interface TaxiState {
   pushBanner: PushBanner | null;
 
   passenger: User;
+  /** 승객 본인 정보 (첫 실행 등록·설정에서 수정, localStorage 저장) */
+  passengerProfile: PassengerProfile | null;
+  /** 기사 전용 단골 승객 메모 (승객 ID 기준, localStorage 저장) */
+  passengerMemos: PassengerMemos;
+  /** 첫 실행 등록 모달을 '나중에' 로 닫았는지 (탭 로컬 값) */
+  profilePromptDismissed: boolean;
   /** 승객 화면 시점: A = 나(봉기 님), B = 다른 단골 손님 */
   activePassenger: PassengerSlot;
   passengerLocation: Place;
@@ -64,6 +81,8 @@ export interface TaxiState {
   trip: Trip | null;
   matchDeadline: number | null;
   showMatchDelay: boolean;
+  /** 마지막으로 호출이 막힌 사유 (호출 버튼을 눌렀을 때 즉시 안내) */
+  callBlock: CallBlock | null;
 
   driver: DriverSession;
   offer: CallOffer | null;
@@ -99,6 +118,9 @@ export function createInitialState(now: number = Date.now()): TaxiState {
     pushBanner: null,
 
     passenger: PASSENGER,
+    passengerProfile: null,
+    passengerMemos: {},
+    profilePromptDismissed: false,
     activePassenger: 'A',
     passengerLocation: DEFAULT_PASSENGER_LOCATION,
     destination: null,
@@ -107,6 +129,7 @@ export function createInitialState(now: number = Date.now()): TaxiState {
     trip: null,
     matchDeadline: null,
     showMatchDelay: false,
+    callBlock: null,
 
     driver: { ...DEFAULT_DRIVER, status: 'AVAILABLE', location: DEFAULT_DRIVER_LOCATION },
     offer: null,
@@ -144,6 +167,105 @@ export function buildOffer(state: TaxiState, now: number): CallOffer | null {
   };
 }
 
+/**
+ * 기사님이 지금 호출을 받을 수 있는지 — 상태(DriverStatus)와 미터기(MeterStatus)를 함께 봅니다.
+ * 미터기(T-600) 상태가 기사 상태와 다르면 미터기를 우선합니다.
+ */
+function effectiveDriverStatus(state: TaxiState): DriverStatus {
+  if (state.driver.status === 'AVAILABLE' && state.meter.status !== 'EMPTY') {
+    return driverStatusForMeter[state.meter.status];
+  }
+  return state.driver.status;
+}
+
+/**
+ * 기사 상태·미터기·직선거리만 보고 호출 가능 여부를 판정합니다.
+ * 받을 수 없으면 즉시 보여 줄 사유를, 받을 수 있으면 null 을 돌려줍니다.
+ */
+export function callBlockForDriverStatus(state: TaxiState): CallBlock | null {
+  const status = effectiveDriverStatus(state);
+  const distanceKm = kmBetween(state.passengerLocation.location, state.driver.location.location);
+
+  if (status === 'OFFLINE') {
+    return {
+      code: 'DRIVER_OFF_DUTY',
+      label: '기사님 휴무',
+      message: '기사님이 현재 휴무(운행 종료) 중이에요',
+      hint: '기사님이 운행을 재개하면 바로 호출할 수 있어요.',
+    };
+  }
+  if (status === 'MATCHED') {
+    return {
+      code: 'DRIVER_RESERVED',
+      label: '기사님 예약(픽업) 중',
+      message: '기사님이 현재 다른 예약 손님 픽업 중이에요',
+      hint: '픽업이 끝나고 빈차가 되면 호출할 수 있어요.',
+    };
+  }
+  if (status === 'IN_PROGRESS') {
+    return {
+      code: 'DRIVER_DRIVING',
+      label: '기사님 운행 중',
+      message: '기사님이 현재 다른 손님과 운행 중이에요',
+      hint: '운행이 끝나고 빈차가 되면 호출할 수 있어요.',
+    };
+  }
+  if (distanceKm > MATCH_RADIUS_KM) {
+    return {
+      code: 'OUT_OF_RADIUS',
+      label: '기사님 5km 밖',
+      message: `기사님이 현재 반경 5km 밖에 계세요 (직선거리 ${distanceKm.toFixed(1)}km)`,
+      hint: '기사님이 반경 5km 안으로 들어오면 호출할 수 있어요.',
+      distanceKm,
+    };
+  }
+  return null;
+}
+
+/**
+ * 승객 화면 시점(A·B)에서 지금 호출이 되는지 판정합니다.
+ * 호출 가능(빈차 + 5km 이내)이면 null, 아니면 즉시 안내할 사유를 돌려줍니다.
+ */
+export function resolveCallBlock(state: TaxiState): CallBlock | null {
+  if (!state.online) {
+    return {
+      code: 'NETWORK_OFFLINE',
+      label: '오프라인',
+      message: '네트워크가 끊겨 있어요',
+      hint: '연결이 복구되면 다시 호출해 주세요.',
+    };
+  }
+
+  const activeUser = state.activePassenger === 'B' ? PASSENGER_B : state.passenger;
+  const tripRunning =
+    state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
+  const mine = Boolean(state.trip) && state.trip!.passenger.id === activeUser.id;
+
+  if (tripRunning && mine) {
+    return {
+      code: 'TRIP_RUNNING',
+      label: '호출 진행 중',
+      message: '이미 진행 중인 호출이 있어요',
+      hint: '진행 중인 호출을 마치거나 취소한 뒤 다시 호출할 수 있어요.',
+    };
+  }
+
+  // 기사님이 받을 수 없는 상태(휴무·예약·주행·5km 밖)가 가장 먼저입니다.
+  const driverBlock = callBlockForDriverStatus(state);
+  if (driverBlock) return driverBlock;
+
+  if (tripRunning && state.trip && state.trip.passenger.id !== activeUser.id) {
+    return {
+      code: 'OTHER_TRIP',
+      label: '다른 손님 호출 중',
+      message: '기사님이 지금 다른 손님의 호출을 확인하고 있어요',
+      hint: '그 호출이 끝나고 기사님이 빈차가 되면 다시 호출할 수 있어요.',
+    };
+  }
+
+  return null;
+}
+
 export function createTaxiStore(options: TaxiStoreOptions = {}) {
   const clock = options.now ?? (() => Date.now());
   const toastMs = options.toastMs ?? 5_000;
@@ -153,6 +275,18 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
     ...createInitialState(clock()),
     pushPermission: getPushPermission(),
   };
+
+  // 이전에 등록해 둔 승객 프로필·기사 메모가 있으면 바로 적용합니다.
+  const storedProfile = readStoredProfile();
+  if (storedProfile) {
+    state = {
+      ...state,
+      passengerProfile: storedProfile,
+      passenger: passengerWithProfile(storedProfile),
+    };
+  }
+  state = { ...state, passengerMemos: readStoredMemos() };
+
   let pendingRemoteState: TaxiState | null = null;
 
   const listeners = new Set<() => void>();
@@ -174,7 +308,13 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
 
   /** 화면 전환·토스트 같은 로컬 전용 값은 탭 간 동기화에서 제외합니다. */
   function broadcastPayload(snapshot: TaxiState): TaxiState {
-    return { ...snapshot, toasts: [], viewMode: 'BOTH', pushPermission: 'default' };
+    return {
+      ...snapshot,
+      toasts: [],
+      viewMode: 'BOTH',
+      pushPermission: 'default',
+      profilePromptDismissed: false,
+    };
   }
 
   function commit(patch: Partial<TaxiState>, opts: { broadcast?: boolean } = {}) {
@@ -220,6 +360,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       viewMode: state.viewMode,
       toasts: state.toasts,
       pushPermission: state.pushPermission,
+      profilePromptDismissed: state.profilePromptDismissed,
       online: true,
       revision: state.revision + 1,
       updatedAt: clock(),
@@ -346,6 +487,26 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       patch.offer = null;
     }
 
+    // 기사님이 받을 수 없는 상태로 바뀌는 순간, 대기 중인 승객 호출이 있다면
+    // 승객을 헛되게 기다리지 않도록 즉시 호출을 닫고 사유를 남깁니다.
+    const blockedByStatus =
+      status !== 'AVAILABLE'
+        ? callBlockForDriverStatus({ ...state, ...patch })
+        : null;
+    if (blockedByStatus && state.phase === 'REQUESTING' && state.trip) {
+      patch.phase = 'CANCELED';
+      patch.trip = {
+        ...state.trip,
+        status: 'CANCELED',
+        canceledAt: now,
+        cancelReason: `${blockedByStatus.message} · 기사님 사정으로 호출이 종료되었습니다`,
+      };
+      patch.matchDeadline = null;
+      patch.showMatchDelay = false;
+      patch.offer = null;
+      patch.declinedTripIds = [...state.declinedTripIds, state.trip.id];
+    }
+
     if (status === 'AVAILABLE' && state.phase === 'REQUESTING' && !state.offer) {
       const candidate = buildOffer({ ...state, ...patch, driver: nextDriver }, now);
       if (candidate) {
@@ -358,6 +519,9 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
 
     commit(patch);
 
+    if (blockedByStatus) {
+      toast('warn', blockedByStatus.message, '대기 중이던 호출을 닫았습니다. 기사님이 빈차가 되면 다시 호출해 주세요.');
+    }
     if (reason) toast('info', reason);
     return true;
   }
@@ -481,6 +645,88 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       commit(patch);
     },
 
+    /**
+     * 승객 프로필(이름·휴대폰) 저장 — 첫 실행 등록 모달과 승객 화면 설정에서 호출합니다.
+     * localStorage 에도 저장해 다음 방문 때 바로 씁니다.
+     */
+    setPassengerProfile(profile: PassengerProfile, opts: { silent?: boolean } = {}): boolean {
+      const clean = sanitizeProfile(profile);
+      if (!clean) {
+        toast(
+          'warn',
+          '이름과 휴대폰 번호를 확인해 주세요',
+          '이름은 필수이고, 번호는 숫자 9~11자리면 됩니다.',
+        );
+        return false;
+      }
+
+      writeStoredProfile(clean);
+      const nextUser = passengerWithProfile(clean);
+      const patch: Partial<TaxiState> = {
+        passengerProfile: clean,
+        passenger: nextUser,
+        profilePromptDismissed: true,
+      };
+      // 진행 중인 호출·운행에도 바뀔 이름·연락처를 바로 반영합니다.
+      if (state.trip && state.trip.passenger.id === nextUser.id) {
+        patch.trip = {
+          ...state.trip,
+          passenger: { ...state.trip.passenger, name: clean.name, phone: clean.phone },
+        };
+      }
+      commit(patch);
+      if (!opts.silent) toast('success', '내 정보를 저장했습니다', `${clean.name} · ${clean.phone}`);
+      return true;
+    },
+
+    /** 데모 편의: 기본값(봉기 님)으로 바로 등록 */
+    useDefaultPassengerProfile(): boolean {
+      return store.setPassengerProfile({ name: PASSENGER.name, phone: PASSENGER.phone ?? '' });
+    },
+
+    /** 첫 실행 등록 모달을 이번 세션에서만 닫기 */
+    dismissProfilePrompt() {
+      commit({ profilePromptDismissed: true }, { broadcast: false });
+    },
+
+    /** 저장된 프로필 지우기 — 다음에 열면 다시 등록 모달이 뜨다 */
+    clearPassengerProfile() {
+      writeStoredProfile(null);
+      const patch: Partial<TaxiState> = {
+        passengerProfile: null,
+        passenger: PASSENGER,
+        profilePromptDismissed: false,
+      };
+      if (state.trip && state.trip.passenger.id === PASSENGER.id) {
+        patch.trip = { ...state.trip, passenger: PASSENGER };
+      }
+      commit(patch);
+      toast('info', '내 정보를 지웠습니다', '다음에 승객 화면을 열면 다시 등록할 수 있어요.');
+    },
+
+    /**
+     * 기사 전용 단골 승객 메모 저장 (빈 문자열이면 삭제).
+     * 승객 ID 기준으로 localStorage 에 보관되어, 그 손님이 다시 호출하면 바로 보입니다.
+     */
+    setPassengerMemo(user: User | null, text: string): boolean {
+      const key = memoKeyFor(user);
+      if (!key) {
+        toast('warn', '메모를 저장할 승객을 찾지 못했습니다');
+        return false;
+      }
+      const next = withMemo(state.passengerMemos, key, text);
+      writeStoredMemos(next);
+      commit({ passengerMemos: next });
+      toast(
+        'success',
+        text.trim() ? '단골 메모를 저장했습니다' : '단골 메모를 지웠습니다',
+        text.trim()
+          ? `${user?.name ?? '승객'} · 이 승객이 다시 호출하면 카드에 바로 표시됩니다.`
+          : undefined,
+      );
+      return true;
+    },
+
     setDestination(place: Place | null) {
       if (state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS') {
         toast('warn', '운행 중에는 도착지를 바꿀 수 없습니다');
@@ -496,26 +742,16 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         return false;
       }
 
+      // 1:1 프라이빗 배차 — 기사님이 호출을 받을 수 없으면(휴무·예약·주행·5km 밖)
+      // '기사를 찾는 중' 프로그레스바로 넘어가지 않고 사유를 즉시 알려 줍니다.
+      const block = resolveCallBlock(state);
+      if (block) {
+        commit({ callBlock: { ...block, at: clock() } });
+        toast('warn', block.message, block.hint);
+        return false;
+      }
+
       const caller = state.activePassenger === 'B' ? PASSENGER_B : state.passenger;
-      const tripRunning =
-        state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
-
-      // 다른 손님의 운행이 진행 중이면 새 호출을 받을 수 없습니다.
-      if (tripRunning && state.trip && state.trip.passenger.id !== caller.id) {
-        toast(
-          'warn',
-          state.driver.status !== 'AVAILABLE'
-            ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
-            : '지금은 다른 손님의 호출이 진행 중이에요',
-          '운행이 끝나 기사님이 빈차가 되면 다시 호출할 수 있습니다.',
-        );
-        return false;
-      }
-
-      if (tripRunning) {
-        return false;
-      }
-
       const now = clock();
       const estimate = estimateFare(state.passengerLocation.location, state.destination.location);
       const trip: Trip = {
@@ -541,6 +777,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         phase: 'REQUESTING' as TripStatus,
         trip,
         offer: null,
+        callBlock: null,
         matchDeadline: now + MATCH_TIMEOUT_MS,
         showMatchDelay: false,
         otherDriverName: null,
@@ -555,12 +792,16 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       toast('info', '호출을 보냈습니다', `${trip.origin.name} → ${trip.destination.name}`);
 
       if (offer) {
-        toast('success', '반경 5km 안에 빈차 기사가 있습니다', '기사 화면에서 15초 안에 수락할 수 있습니다.');
+        const seconds = Math.ceil((offer.expiresAt - now) / 1000);
+        toast(
+          'success',
+          '빈차 기사님께 호출이 전달됐어요',
+          `${seconds}초 안에 수락하면 배차가 확정됩니다.`,
+        );
         notify('새 호출이 도착했습니다', `${trip.origin.name} → ${trip.destination.name} · ${trip.estimate.totalFare.toLocaleString('ko-KR')}원`);
-      } else if (state.driver.status !== 'AVAILABLE') {
-        toast('warn', '기사님이 휴식 중입니다', '기사 화면에서 [콜 대기]로 전환하면 호출을 받을 수 있습니다.');
       } else {
-        toast('warn', '반경 5km 안에 빈차가 없습니다', '기사 위치를 5km 이내로 옮겨 보세요. (데모 패널)');
+        // 빈차 + 5km 이내로 통과했는데도 호출 카드가 없으면 거절/무응답 이력 때문입니다.
+        toast('warn', '이미 거절된 호출이에요', '기사님이 새 호출을 받을 수 있도록 데모 패널에서 상태를 확인해 주세요.');
       }
       return true;
     },
@@ -616,6 +857,18 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
       }
       commit(base);
       toast('info', '다시 호출했습니다', '주변 기사에게 새 호출이 전달됩니다.');
+      return true;
+    },
+
+    /** 데모 전용: 기사님이 수락하지 않은 채 30초가 지난 상황을 즉시 재현 (매칭 지연 모달 확인) */
+    simulateMatchTimeout(): boolean {
+      if (state.phase !== 'REQUESTING' || !state.trip) {
+        toast('warn', '호출 대기 중일 때만 지연을 재현할 수 있어요');
+        return false;
+      }
+      const now = clock();
+      commit({ matchDeadline: now, showMatchDelay: false });
+      store.tick(now);
       return true;
     },
 
@@ -758,6 +1011,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         phase: 'IDLE',
         trip: null,
         offer: null,
+        callBlock: null,
         matchDeadline: null,
         showMatchDelay: false,
         driverNotice: null,
@@ -808,7 +1062,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
     /** 승객 화면 시점 전환 (A: 나 · B: 다른 단골 손님) — 탭별 로컬 설정 */
     setActivePassenger(slot: PassengerSlot) {
       if (state.activePassenger === slot) return;
-      commit({ activePassenger: slot }, { broadcast: false });
+      commit({ activePassenger: slot, callBlock: null }, { broadcast: false });
     },
 
     /** 티머니 T-600 미터기 버튼 → 기사 상태 연동 */
@@ -854,6 +1108,7 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
           viewMode: state.viewMode,
           toasts: state.toasts,
           pushPermission: state.pushPermission,
+          profilePromptDismissed: state.profilePromptDismissed,
           revision: state.revision + 1,
           updatedAt: now,
         };
@@ -936,6 +1191,11 @@ export function createTaxiStore(options: TaxiStoreOptions = {}) {
         ...createInitialState(clock()),
         ...keep,
         today: state.today,
+        // 승객 프로필·기사 메모는 사용자 설정이라 데모 초기화에서도 유지합니다.
+        passengerProfile: state.passengerProfile,
+        passenger: passengerWithProfile(state.passengerProfile),
+        passengerMemos: state.passengerMemos,
+        profilePromptDismissed: state.profilePromptDismissed,
       };
       emit();
       if (channel && state.online) {

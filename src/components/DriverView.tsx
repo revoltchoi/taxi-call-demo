@@ -1,8 +1,10 @@
 import { useNow, useTaxi } from '../hooks/useTaxi';
 import { formatClock, formatKm, formatWon, kmBetween } from '../lib/geo';
+import { telHref } from '../lib/profile';
 import { DRIVER_LOCATION_PRESETS, DRIVER_QUICK_DISTANCES } from '../data/places';
 import { MATCH_RADIUS_KM, OFFER_TIMEOUT_MS, type MeterStatus } from '../types/taxi';
 import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, StepBar } from './ui';
+import { PassengerMemoCard, PassengerMemoNote } from './PassengerMemo';
 import { TaxiMap } from './TaxiMap';
 
 const METER_BUTTONS: { status: MeterStatus; hint: string }[] = [
@@ -242,6 +244,9 @@ export function DriverView() {
         </p>
       </Card>
 
+      {/* 단골 승객 메모 (기사 전용) */}
+      <PassengerMemoCard />
+
       {state.driverNotice && (
         <div className="animate-slideUp flex items-start justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2.5">
           <div>
@@ -280,7 +285,25 @@ export function DriverView() {
           </div>
 
           <dl className="mt-3 divide-y divide-slate-100">
-            <KeyValue label="호출 손님" value={state.trip?.passenger.name ?? '단골 승객'} />
+            <KeyValue
+              label="호출 손님"
+              value={<span className="font-bold text-slate-900">{state.trip?.passenger.name ?? '단골 승객'}</span>}
+            />
+            <KeyValue
+              label="연락처"
+              value={
+                telHref(state.trip?.passenger.phone) ? (
+                  <a
+                    href={telHref(state.trip?.passenger.phone)!}
+                    className="font-semibold text-amber-600 underline decoration-amber-300"
+                  >
+                    {state.trip?.passenger.phone}
+                  </a>
+                ) : (
+                  <span className="text-slate-400">미등록</span>
+                )
+              }
+            />
             <KeyValue label="출발지" value={offer.origin.name} />
             <KeyValue label="출발지 주소" value={offer.origin.address ?? '-'} />
             <KeyValue label="도착지" value={offer.destination.name} />
@@ -292,6 +315,8 @@ export function DriverView() {
           <p className="mt-2 rounded-lg bg-amber-100/70 px-2 py-1.5 text-[10px] leading-snug text-amber-800">
             내 단골 승객에게만 전달된 1:1 호출입니다. 다른 기사에게 공개되지 않습니다.
           </p>
+
+          <PassengerMemoNote user={state.trip?.passenger} className="mt-2" />
 
           <div className="mt-3 grid grid-cols-[1fr_2fr] gap-1.5">
             <button type="button" className="btn-ghost py-3" onClick={() => store.rejectOffer()}>
@@ -310,8 +335,8 @@ export function DriverView() {
           <p className="text-sm font-semibold text-slate-700">호출 대기 중</p>
           <p className="mt-1 text-[11px] text-slate-500">
             {state.driver.status !== 'AVAILABLE'
-              ? '기사 상태가 콜 대기(AVAILABLE)가 아니어서 호출을 받지 못했습니다.'
-              : '승객과 5km 넘게 떨어져 있어 호출이 오지 않았습니다. 데모 패널에서 거리를 5km 이내로 조절해 보세요.'}
+              ? '기사 상태가 콜 대기(AVAILABLE)가 아니어서 호출을 받을 수 없습니다. 승객 화면에는 같은 사유가 바로 표시됩니다.'
+              : '승객과 5km 넘게 떨어져 있어 호출 카드가 닫혔습니다. 데모 패널에서 거리를 5km 이내로 조절해 보세요.'}
           </p>
           <div className="mt-2 flex gap-1.5">
             <button type="button" className="btn-ghost flex-1 py-2 text-xs" onClick={() => store.setDriverStatus('AVAILABLE')}>
@@ -337,6 +362,22 @@ export function DriverView() {
           }
         >
           <dl className="divide-y divide-slate-100">
+            <KeyValue label="호출 손님" value={trip.passenger.name} />
+            <KeyValue
+              label="연락처"
+              value={
+                telHref(trip.passenger.phone) ? (
+                  <a
+                    href={telHref(trip.passenger.phone)!}
+                    className="font-semibold text-amber-600 underline decoration-amber-300"
+                  >
+                    {trip.passenger.phone}
+                  </a>
+                ) : (
+                  <span className="text-slate-400">미등록</span>
+                )
+              }
+            />
             <KeyValue label="출발" value={trip.origin.name} />
             <KeyValue label="도착지" value={trip.destination.name} />
             <KeyValue label="예상 거리" value={formatKm(trip.estimate.roadKm)} />
@@ -345,6 +386,8 @@ export function DriverView() {
             {trip.boardedAt && <KeyValue label="탑승 시각" value={formatClock(trip.boardedAt)} />}
             {trip.completedAt && <KeyValue label="하차 시각" value={formatClock(trip.completedAt)} />}
           </dl>
+
+          <PassengerMemoNote user={trip.passenger} className="mt-2" />
 
           <div className="mt-3 flex flex-col gap-1.5">
             {state.phase === 'MATCHED' && (

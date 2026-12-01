@@ -38,6 +38,18 @@ export interface User {
   vehicle?: VehicleInfo;
 }
 
+/** 승객 본인 정보 — 첫 실행 때 등록하고 설정에서 언제든 고칩니다 (localStorage 저장) */
+export interface PassengerProfile {
+  name: string;
+  phone: string;
+}
+
+/**
+ * 기사 전용 단골 승객 메모 — 승객 ID(없으면 연락처)를 키로 하는 기록.
+ * 기사 브라우저(localStorage)에만 저장되고 승객 화면에는 보이지 않습니다.
+ */
+export type PassengerMemos = Record<string, string>;
+
 /** 기사 상태 */
 export type DriverStatus = 'OFFLINE' | 'AVAILABLE' | 'MATCHED' | 'IN_PROGRESS';
 
@@ -95,6 +107,35 @@ export interface CallOffer {
   estimate: FareEstimate;
   /** 기사→승객 직선 거리 (km) */
   distanceKm: number;
+}
+
+/**
+ * 승객이 호출할 수 없는 사유 코드.
+ * 1:1 프라이빗 배차에서는 기사님이 한 분뿐이라, 호출을 받을 수 없는 상태에서는
+ * '기사를 찾는 중' 프로그레스바로 넘어가지 않고 이 사유를 즉시 보여 줍니다.
+ */
+export type CallBlockCode =
+  | 'NETWORK_OFFLINE'
+  | 'TRIP_RUNNING'
+  | 'OTHER_TRIP'
+  | 'DRIVER_OFF_DUTY'
+  | 'DRIVER_RESERVED'
+  | 'DRIVER_DRIVING'
+  | 'OUT_OF_RADIUS';
+
+/** 호출이 막힌 이유 — 승객 화면 배지·안내 문구에 그대로 씁니다. */
+export interface CallBlock {
+  code: CallBlockCode;
+  /** 짧은 배지 문구 (예: '기사님 휴무') */
+  label: string;
+  /** 승객에게 바로 보여 줄 사유 (예: '기사님이 현재 휴무(운행 종료) 중이에요') */
+  message: string;
+  /** 다음에 무엇을 하면 되는지 */
+  hint: string;
+  /** 반경 판정 직선거리 (km) — OUT_OF_RADIUS 일 때 */
+  distanceKm?: number;
+  /** 호출을 시도한 시각 (시도 결과를 보관할 때만) */
+  at?: number;
 }
 
 export type ToastKind = 'info' | 'success' | 'warn' | 'error';

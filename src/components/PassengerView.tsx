@@ -16,8 +16,10 @@ import {
   makeCustomDestination,
 } from '../data/places';
 import { MATCH_RADIUS_KM, type Place } from '../types/taxi';
-import { Badge, Card, KeyValue, Spinner, StepBar } from './ui';
+import { resolveCallBlock } from '../store/taxiStore';
+import { Badge, Card, DRIVER_STATUS_LABEL, KeyValue, METER_STATUS_LABEL, Spinner, StepBar } from './ui';
 import { TaxiMap } from './TaxiMap';
+import { PassengerProfileCard } from './PassengerProfile';
 
 type AddressStatus = 'idle' | 'loading' | 'ready' | 'error';
 type SearchStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -207,18 +209,19 @@ export function PassengerView() {
   const geoLabel = GEO_LABEL[geo.status] ?? GEO_LABEL.idle;
   const isB = state.activePassenger === 'B';
   const activeUser = isB ? PASSENGER_B : state.passenger;
-  const otherTripRunning =
-    Boolean(trip) &&
-    trip!.passenger.id !== activeUser.id &&
-    (state.phase === 'REQUESTING' || state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS');
   const tripIsMine = !trip || trip.passenger.id === activeUser.id;
-  const driverBusy = state.driver.status !== 'AVAILABLE';
-  const callBlocked = otherTripRunning || (isB && driverBusy);
-  const blockMessage = driverBusy
-    ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
-    : otherTripRunning
-      ? '기사님이 다른 손님의 호출을 확인 중이에요'
-      : null;
+
+  // 기사님이 지금 호출을 받을 수 있는지 미리 판정 — 받을 수 없으면
+  // '기사를 찾는 중' 프로그레스바(REQUESTING)로 넘어가지 않고 사유를 즉시 보여 줍니다.
+  const callBlock = useMemo(() => resolveCallBlock(state), [state]);
+  const blockTone: 'slate' | 'amber' | 'green' | 'blue' | 'rose' =
+    callBlock?.code === 'DRIVER_DRIVING'
+      ? 'blue'
+      : callBlock?.code === 'OUT_OF_RADIUS'
+        ? 'rose'
+        : callBlock
+          ? 'amber'
+          : 'green';
 
   return (
     <div className="flex flex-col gap-3">
@@ -257,11 +260,54 @@ export function PassengerView() {
         <div className="flex items-center gap-1">
           <Badge tone="blue">PASSENGER · {activeUser.name}</Badge>
           <Badge tone="slate">1:1 프라이빗</Badge>
-          <Badge tone={driverBusy ? 'rose' : 'green'}>
-            {driverBusy ? '기사님 운행 중' : '기사님 빈차'}
+          <Badge tone={callBlock ? blockTone : 'green'}>
+            {callBlock ? callBlock.label : '기사님 빈차 · 호출 가능'}
           </Badge>
         </div>
       </div>
+
+      {/* 기사님 상태 사전 안내 — 호출 전에 받을 수 있는지 먼저 알려 줍니다 */}
+      <Card
+        className={
+          callBlock ? 'border-amber-300 bg-amber-50' : 'border-emerald-200 bg-emerald-50'
+        }
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p
+              className={`text-sm font-bold ${
+                callBlock ? 'text-amber-900' : 'text-emerald-800'
+              }`}
+            >
+              {callBlock ? `🚫 ${callBlock.message}` : '✅ 지금 호출하면 바로 배차돼요'}
+            </p>
+            <p
+              className={`mt-1 text-[11px] leading-snug ${
+                callBlock ? 'text-amber-800' : 'text-emerald-700'
+              }`}
+            >
+              {callBlock
+                ? callBlock.hint
+                : `기사님이 빈차이고 직선거리 ${driverKm.toFixed(1)}km (반경 5km 이내)예요.`}
+            </p>
+          </div>
+          <Badge tone={callBlock ? blockTone : 'green'}>
+            {callBlock ? callBlock.label : '빈차'}
+          </Badge>
+        </div>
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
+          <span>기사님 상태 {DRIVER_STATUS_LABEL[state.driver.status]}</span>
+          <span>·</span>
+          <span>미터기 {METER_STATUS_LABEL[state.meter.status]}</span>
+          <span>·</span>
+          <span>직선거리 {formatKm(driverKm)}</span>
+          <span>·</span>
+          <span>기사님이 수락하면 배차 완료</span>
+        </p>
+      </Card>
+
+      {/* 내 정보(승객 프로필) — 언제든 수정 */}
+      {!isB && <PassengerProfileCard />}
 
       {isB && (
         <Card className="border-violet-200 bg-violet-50">
@@ -270,9 +316,9 @@ export function PassengerView() {
             같은 단골 기사(최봉기)에게 호출하는 두 번째 손님 화면입니다. 데모에서는 출발지·도착지를
             손님 A와 함께 사용합니다.
           </p>
-          {blockMessage ? (
+          {callBlock ? (
             <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-2 text-xs font-bold text-rose-600">
-              {blockMessage} · 운행이 끝나고 기사님이 빈차가 되면 다시 호출할 수 있어요.
+              {callBlock.message} · {callBlock.hint}
             </p>
           ) : (
             <p className="mt-2 rounded-lg bg-white/80 px-2.5 py-2 text-xs font-bold text-emerald-700">
@@ -550,30 +596,37 @@ export function PassengerView() {
             <KeyValue label="상태" value={state.driver.status === 'AVAILABLE' ? '기사님 확인 중' : '운행 중'} />
           </dl>
           <p className="mt-2 text-[11px] leading-snug text-rose-600">
-            {blockMessage ?? '기사님이 빈차가 되면 바로 호출할 수 있습니다.'}
+            {callBlock?.message ?? '기사님이 빈차가 되면 바로 호출할 수 있습니다.'}
           </p>
         </Card>
       )}
 
       {(!tripIsMine || state.phase === 'IDLE' || state.phase === 'COMPLETED' || state.phase === 'CANCELED') && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
+          {/* 호출 직전에 사유를 먼저 알려 주고, 눌렀을 때도 토스트로 같은 사유를 보여 줍니다. */}
+          {callBlock && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-center">
+              <p className="text-xs font-bold leading-snug text-amber-900">{callBlock.message}</p>
+              <p className="mt-0.5 text-[11px] leading-snug text-amber-800">{callBlock.hint}</p>
+            </div>
+          )}
           <button
             type="button"
             className={`w-full animate-none py-4 text-base disabled:animate-none ${
-              callBlocked ? 'btn-ghost text-slate-400' : 'btn-primary'
+              callBlock ? 'btn-ghost text-slate-500' : 'btn-primary'
             }`}
-            disabled={!canRequest || callBlocked}
+            disabled={!canRequest}
             onClick={() => store.requestTaxi()}
           >
-            {callBlocked
-              ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
+            {callBlock
+              ? `호출 불가 · ${callBlock.label}`
               : tripIsMine && (state.phase === 'COMPLETED' || state.phase === 'CANCELED')
                 ? '내 단골 기사님께 다시 호출'
                 : '내 단골 기사님 호출'}
           </button>
-          {callBlocked ? (
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-center text-[11px] font-semibold leading-snug text-amber-800">
-              {blockMessage} · 운행이 끝나고 기사님이 빈차가 되면 자동으로 다시 호출할 수 있습니다.
+          {callBlock ? (
+            <p className="text-center text-[10px] text-slate-400">
+              기사님이 받을 수 있는 상태가 되면 [호출] 버튼이 파랗게 바뀝니다.
             </p>
           ) : (
             <p className="text-center text-[10px] text-slate-400">
@@ -609,15 +662,18 @@ export function PassengerView() {
           </div>
 
           <div className="mt-3 rounded-xl bg-white/70 px-3 py-2 text-[11px] text-slate-600">
-            <span className="font-semibold text-slate-700">배차 힌트</span> · 기사 상태{' '}
-            {state.driver.status === 'AVAILABLE' ? '콜 대기' : state.driver.status === 'OFFLINE' ? '휴식 중' : state.driver.status} ·
-            거리 {driverKm.toFixed(1)}km{' '}
+            <span className="font-semibold text-slate-700">호출 상태</span> · 기사님 빈차 · 거리{' '}
+            {driverKm.toFixed(1)}km{' '}
             {driverKm <= MATCH_RADIUS_KM ? (
               <span className="font-semibold text-emerald-600">반경 5km 이내</span>
             ) : (
               <span className="font-semibold text-rose-600">반경 5km 밖</span>
             )}
           </div>
+
+          <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+            15초 안에 수락하지 않으면 호출 카드가 닫히고, 30초가 지나면 매칭 지연 안내가 뜹니다.
+          </p>
 
           <button type="button" className="btn-danger mt-3 w-full" onClick={() => store.cancelTrip()}>
             호출 취소

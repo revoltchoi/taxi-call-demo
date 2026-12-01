@@ -1,15 +1,43 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { createTaxiStore } from './taxiStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTaxiStore, resolveCallBlock } from './taxiStore';
 import { DESTINATION_PRESETS, DEFAULT_PASSENGER_LOCATION, DRIVER_LOCATION_PRESETS } from '../data/places';
 import { kmBetween } from '../lib/geo';
+import { memoForUser, memoKeyFor } from '../lib/memo';
 import { MATCH_TIMEOUT_MS, OFFER_TIMEOUT_MS } from '../types/taxi';
 
 let clock: number;
 let store: ReturnType<typeof createTaxiStore>;
 
+/** localStorage 대역 (node 환경에는 없다) */
+class MemoryStorage {
+  private map = new Map<string, string>();
+  getItem(key: string) {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+  setItem(key: string, value: string) {
+    this.map.set(key, value);
+  }
+  removeItem(key: string) {
+    this.map.delete(key);
+  }
+  clear() {
+    this.map.clear();
+  }
+  key(index: number) {
+    return [...this.map.keys()][index] ?? null;
+  }
+  get length() {
+    return this.map.size;
+  }
+}
+
 beforeEach(() => {
   clock = 1_000_000;
   store = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 function callTaxi() {
@@ -46,22 +74,25 @@ describe('호출 → 매칭 (5km 반경 + 빈차 조건)', () => {
     expect(state.trip?.estimate.totalFare).toBeGreaterThan(4_800);
   });
 
-  it('기사가 휴식 중이면 호출 카드가 생기지 않는다', () => {
+  it('기사가 휴식 중이면 호출이 시작되지 않고 사유를 바로 알려 준다', () => {
     store.setDriverStatus('OFFLINE');
-    callTaxi();
-    expect(store.getState().phase).toBe('REQUESTING');
+    expect(callTaxi()).toBe(false);
+    expect(store.getState().phase).toBe('IDLE');
     expect(store.getState().offer).toBeNull();
   });
 
-  it('기사가 5km 밖이면 호출 카드가 생기지 않는다', () => {
+  it('기사가 5km 밖이면 호출이 시작되지 않고 사유를 바로 알려 준다', () => {
     store.setDriverDistanceKm(6);
-    callTaxi();
+    expect(callTaxi()).toBe(false);
+    expect(store.getState().phase).toBe('IDLE');
     expect(store.getState().offer).toBeNull();
   });
 
   it('호출 중 기사가 5km 안으로 들어오면 호출 카드가 새로 생긴다', () => {
-    store.setDriverDistanceKm(7);
     callTaxi();
+    expect(store.getState().offer).not.toBeNull();
+
+    store.setDriverDistanceKm(7);
     expect(store.getState().offer).toBeNull();
 
     store.setDriverDistanceKm(4);
@@ -91,6 +122,111 @@ describe('호출 → 매칭 (5km 반경 + 빈차 조건)', () => {
     expect(state.trip?.driver?.vehicle?.plate).toBe('경기 31바 7622');
     expect(state.trip?.etaMin).toBeGreaterThanOrEqual(2);
     expect(state.trip?.matchedAt).toBe(clock);
+  });
+});
+
+describe('기사 상태별 즉시 안내 (헛대기 프로그레스바 방지)', () => {
+  it('빈차 + 5km 이내일 때만 호출할 수 있다(null)', () => {
+    expect(resolveCallBlock(store.getState())).toBeNull();
+  });
+
+  it('휴무(OFFLINE)면 REQUESTING으로 넘어가지 않고 사유를 바로 알려 준다', () => {
+    store.setDriverStatus('OFFLINE');
+
+    expect(callTaxi()).toBe(false);
+    const state = store.getState();
+    expect(state.phase).toBe('IDLE');
+    expect(state.trip).toBeNull();
+    expect(state.offer).toBeNull();
+    expect(state.matchDeadline).toBeNull();
+    expect(state.callBlock?.code).toBe('DRIVER_OFF_DUTY');
+    expect(state.callBlock?.message).toBe('기사님이 현재 휴무(운행 종료) 중이에요');
+    expect(state.toasts.at(-1)?.title).toBe('기사님이 현재 휴무(운행 종료) 중이에요');
+  });
+
+  it('미터기 휴무(OFF_DUTY)도 같은 안내로 막는다', async () => {
+    await store.setMeterStatus('OFF_DUTY');
+    expect(store.getState().driver.status).toBe('OFFLINE');
+
+    expect(callTaxi()).toBe(false);
+    expect(store.getState().phase).toBe('IDLE');
+    expect(store.getState().callBlock?.code).toBe('DRIVER_OFF_DUTY');
+  });
+
+  it('예약(MATCHED)이면 픽업 중 사유로 막고 호출 상태를 바꾸지 않는다', () => {
+    callTaxi();
+    store.acceptOffer();
+    expect(store.getState().driver.status).toBe('MATCHED');
+
+    store.setActivePassenger('B');
+    expect(store.requestTaxi()).toBe(false);
+    const state = store.getState();
+    expect(state.phase).toBe('MATCHED');
+    expect(state.callBlock?.code).toBe('DRIVER_RESERVED');
+    expect(state.callBlock?.message).toBe('기사님이 현재 다른 예약 손님 픽업 중이에요');
+    expect(state.toasts.at(-1)?.title).toBe('기사님이 현재 다른 예약 손님 픽업 중이에요');
+  });
+
+  it('주행(IN_PROGRESS)이면 운행 중 사유로 막는다', () => {
+    callTaxi();
+    store.acceptOffer();
+    store.boardPassenger();
+    expect(store.getState().driver.status).toBe('IN_PROGRESS');
+
+    store.setActivePassenger('B');
+    expect(store.requestTaxi()).toBe(false);
+    const state = store.getState();
+    expect(state.phase).toBe('IN_PROGRESS');
+    expect(state.callBlock?.code).toBe('DRIVER_DRIVING');
+    expect(state.callBlock?.message).toBe('기사님이 현재 다른 손님과 운행 중이에요');
+  });
+
+  it('빈차지만 5km 밖이면 직선거리를 붙여 안내하고 막는다', () => {
+    store.setDriverDistanceKm(6.4);
+
+    expect(callTaxi()).toBe(false);
+    const state = store.getState();
+    expect(state.phase).toBe('IDLE');
+    expect(state.callBlock?.code).toBe('OUT_OF_RADIUS');
+    expect(state.callBlock?.distanceKm).toBeGreaterThan(5);
+    expect(state.callBlock?.message).toContain('기사님이 현재 반경 5km 밖에 계세요');
+    expect(state.callBlock?.message).toMatch(/직선거리 \d+\.\dkm/);
+    expect(state.toasts.at(-1)?.message).toContain('반경 5km 안으로 들어오면');
+  });
+
+  it('5km 안으로 돌아오면 곧바로 다시 호출할 수 있다', () => {
+    store.setDriverDistanceKm(6.4);
+    expect(callTaxi()).toBe(false);
+
+    store.setDriverDistanceKm(3);
+    expect(callTaxi()).toBe(true);
+    const state = store.getState();
+    expect(state.phase).toBe('REQUESTING');
+    expect(state.callBlock).toBeNull();
+    expect(state.offer).not.toBeNull();
+  });
+
+  it('호출 대기 중 기사님이 휴무로 바뀌면 프로그레스를 멈추고 호출을 닫는다', () => {
+    callTaxi();
+    expect(store.getState().phase).toBe('REQUESTING');
+
+    store.setDriverStatus('OFFLINE');
+    const state = store.getState();
+    expect(state.phase).toBe('CANCELED');
+    expect(state.trip?.status).toBe('CANCELED');
+    expect(state.trip?.cancelReason).toContain('기사님이 현재 휴무(운행 종료) 중이에요');
+    expect(state.matchDeadline).toBeNull();
+    expect(state.offer).toBeNull();
+  });
+
+  it('데모 예외 시뮬: 무응답 30초 지연을 즉시 재현한다', () => {
+    callTaxi();
+    expect(store.simulateMatchTimeout()).toBe(true);
+
+    const state = store.getState();
+    expect(state.phase).toBe('REQUESTING');
+    expect(state.showMatchDelay).toBe(true);
+    expect(state.offer).toBeNull();
   });
 });
 
@@ -164,13 +300,13 @@ describe('예외 처리', () => {
   });
 
   it('30초 동안 수락이 없으면 매칭 지연 모달이 뜨고 재호출할 수 있다', () => {
-    store.setDriverStatus('OFFLINE');
     callTaxi();
     const firstTripId = store.getState().trip!.id;
 
     clock += MATCH_TIMEOUT_MS;
     store.tick(clock);
     expect(store.getState().showMatchDelay).toBe(true);
+    expect(store.getState().offer).toBeNull();
 
     expect(store.retryRequest()).toBe(true);
     const state = store.getState();
@@ -406,10 +542,11 @@ describe('다른 단골 손님 B 시점', () => {
     store.setActivePassenger('B');
     expect(store.getState().activePassenger).toBe('B');
     expect(store.requestTaxi()).toBe(false);
-    expect(store.getState().toasts.at(-1)?.title).toBe('기사님이 현재 다른 운행 중이에요 (빈차 아님)');
+    expect(store.getState().toasts.at(-1)?.title).toBe('기사님이 현재 다른 예약 손님 픽업 중이에요');
 
     store.boardPassenger();
     expect(store.requestTaxi()).toBe(false);
+    expect(store.getState().toasts.at(-1)?.title).toBe('기사님이 현재 다른 손님과 운행 중이에요');
   });
 
   it('기사가 운행을 마치고 빈차가 되면 B도 다시 호출할 수 있다', () => {
@@ -435,5 +572,153 @@ describe('다른 단골 손님 B 시점', () => {
     store.setActivePassenger('A');
     expect(store.requestTaxi()).toBe(false);
     expect(store.getState().toasts.at(-1)?.title).toContain('다른 손님의 호출');
+  });
+});
+
+describe('승객 프로필 (이름·연락처)', () => {
+  it('프로필을 저장하면 손님 A 이름·연락처가 바뀌고 호출에 그대로 실린다', () => {
+    expect(store.setPassengerProfile({ name: '홍길동', phone: '010-9876-5432' })).toBe(true);
+
+    let state = store.getState();
+    expect(state.passengerProfile).toEqual({ name: '홍길동', phone: '010-9876-5432' });
+    expect(state.passenger.name).toBe('홍길동');
+    expect(state.passenger.phone).toBe('010-9876-5432');
+
+    callTaxi();
+    state = store.getState();
+    expect(state.trip?.passenger.name).toBe('홍길동');
+    expect(state.trip?.passenger.phone).toBe('010-9876-5432');
+    expect(state.offer).not.toBeNull();
+  });
+
+  it('하이픈 없이 넣어도 010-1234-5678 형식으로 저장한다', () => {
+    store.setPassengerProfile({ name: '봉기', phone: '01012345678' });
+    expect(store.getState().passenger.phone).toBe('010-1234-5678');
+  });
+
+  it('이름이 비었거나 번호가 짧으면 저장하지 않는다', () => {
+    expect(store.setPassengerProfile({ name: '   ', phone: '010-2851-9869' })).toBe(false);
+    expect(store.setPassengerProfile({ name: '봉기', phone: '12' })).toBe(false);
+    expect(store.getState().passengerProfile).toBeNull();
+    expect(store.getState().toasts.at(-1)?.title).toContain('확인해 주세요');
+  });
+
+  it('진행 중인 호출에도 바뀐 이름·연락처가 반영된다', () => {
+    callTaxi();
+    store.setPassengerProfile({ name: '봉기', phone: '010-1111-2222' });
+    expect(store.getState().trip?.passenger.phone).toBe('010-1111-2222');
+  });
+
+  it('기본값으로 바로 체험하면 봉기 님 정보로 등록된다', () => {
+    expect(store.useDefaultPassengerProfile()).toBe(true);
+    expect(store.getState().passengerProfile).toEqual({ name: '봉기 님', phone: '010-2851-9869' });
+  });
+
+  it('프로필을 지우면 기본값으로 돌아가고 등록 모달이 다시 뜬다', () => {
+    store.setPassengerProfile({ name: '봉기', phone: '010-2851-9869' });
+    store.clearPassengerProfile();
+
+    const state = store.getState();
+    expect(state.passengerProfile).toBeNull();
+    expect(state.profilePromptDismissed).toBe(false);
+    expect(state.passenger.name).toBe('봉기 님');
+  });
+
+  it('등록 모달을 나중에로 닫으면 이번 세션에서는 다시 뜨지 않는다', () => {
+    expect(store.getState().profilePromptDismissed).toBe(false);
+    store.dismissProfilePrompt();
+    expect(store.getState().profilePromptDismissed).toBe(true);
+  });
+
+  it('데모 초기화 후에도 프로필은 유지된다', () => {
+    store.setPassengerProfile({ name: '봉기', phone: '010-2851-9869' });
+    store.reset();
+    expect(store.getState().passenger.name).toBe('봉기');
+    expect(store.getState().passengerProfile?.phone).toBe('010-2851-9869');
+  });
+
+  it('저장해 둔 프로필은 새로 열어도 자동으로 채워진다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    const first = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    first.setPassengerProfile({ name: '봉기', phone: '01028519869' });
+
+    const second = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    expect(second.getState().passengerProfile).toEqual({ name: '봉기', phone: '010-2851-9869' });
+    expect(second.getState().passenger.name).toBe('봉기');
+  });
+});
+
+describe('단골 승객 메모 (기사 전용)', () => {
+  it('승객 ID 기준으로 메모를 저장·조회한다', () => {
+    const passenger = store.getState().passenger;
+    expect(store.setPassengerMemo(passenger, '위례 정문에서 타요')).toBe(true);
+
+    const memos = store.getState().passengerMemos;
+    expect(memos[memoKeyFor(passenger)!]).toBe('위례 정문에서 타요');
+    expect(memoForUser(memos, passenger)).toBe('위례 정문에서 타요');
+  });
+
+  it('같은 승객이 다시 호출하면 호출 카드·운행 카드에 메모가 남아 있다', () => {
+    const passenger = store.getState().passenger;
+    store.setPassengerMemo(passenger, '짐이 많아 트렁크 필요');
+
+    callTaxi();
+    expect(store.getState().phase).toBe('REQUESTING');
+    expect(memoForUser(store.getState().passengerMemos, store.getState().trip?.passenger)).toBe(
+      '짐이 많아 트렁크 필요',
+    );
+
+    store.acceptOffer();
+    expect(memoForUser(store.getState().passengerMemos, store.getState().trip?.passenger)).toBe(
+      '짐이 많아 트렁크 필요',
+    );
+
+    store.boardPassenger();
+    expect(memoForUser(store.getState().passengerMemos, store.getState().trip?.passenger)).toBe(
+      '짐이 많아 트렁크 필요',
+    );
+  });
+
+  it('빈 문자열을 저장하면 메모가 지워진다', () => {
+    const passenger = store.getState().passenger;
+    store.setPassengerMemo(passenger, '메모');
+    store.setPassengerMemo(passenger, '   ');
+    expect(store.getState().passengerMemos).toEqual({});
+  });
+
+  it('손님 A와 손님 B 메모는 서로 섞이지 않는다', () => {
+    store.setActivePassenger('B');
+    callTaxi();
+    const bUser = store.getState().trip!.passenger;
+    store.setPassengerMemo(bUser, 'B는 후문에서 타요');
+    store.setPassengerMemo(store.getState().passenger, 'A는 정문에서 타요');
+
+    const memos = store.getState().passengerMemos;
+    expect(memoForUser(memos, bUser)).toBe('B는 후문에서 타요');
+    expect(memoForUser(memos, store.getState().passenger)).toBe('A는 정문에서 타요');
+  });
+
+  it('프로필 이름을 바꿔도 같은 승객 ID라 메모가 유지된다', () => {
+    const passenger = store.getState().passenger;
+    store.setPassengerMemo(passenger, '단골 메모');
+    store.setPassengerProfile({ name: '새이름', phone: '010-2222-3333' });
+
+    expect(store.getState().passenger.id).toBe(passenger.id);
+    expect(memoForUser(store.getState().passengerMemos, store.getState().passenger)).toBe('단골 메모');
+  });
+
+  it('데모 초기화 후에도 메모는 남는다', () => {
+    store.setPassengerMemo(store.getState().passenger, '메모');
+    store.reset();
+    expect(Object.keys(store.getState().passengerMemos)).toHaveLength(1);
+  });
+
+  it('저장해 둔 메모는 새로 열어도 그대로 불러온다', () => {
+    vi.stubGlobal('localStorage', new MemoryStorage());
+    const first = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    first.setPassengerMemo(first.getState().passenger, '새벽 공항 콜');
+
+    const second = createTaxiStore({ channelName: null, now: () => clock, enableTimers: false });
+    expect(memoForUser(second.getState().passengerMemos, second.getState().passenger)).toBe('새벽 공항 콜');
   });
 });
