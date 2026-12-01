@@ -533,7 +533,11 @@ export function PassengerView() {
       {tripIsMine && state.phase !== 'IDLE' && <StepBar phase={state.phase} />}
 
       {/* 다른 손님의 운행이 진행 중인 경우 (손님 B 시점 등) */}
-      {!tripIsMine && trip && (
+      {!tripIsMine &&
+        trip &&
+        (state.phase === 'REQUESTING' ||
+          state.phase === 'MATCHED' ||
+          state.phase === 'IN_PROGRESS') && (
         <Card className="border-rose-200 bg-rose-50">
           <div className="flex items-center justify-between">
             <p className="text-sm font-bold text-rose-700">기사님이 다른 손님 운행 중이에요</p>
@@ -551,7 +555,7 @@ export function PassengerView() {
         </Card>
       )}
 
-      {tripIsMine && (state.phase === 'IDLE' || state.phase === 'COMPLETED' || state.phase === 'CANCELED') && (
+      {(!tripIsMine || state.phase === 'IDLE' || state.phase === 'COMPLETED' || state.phase === 'CANCELED') && (
         <div className="flex flex-col gap-1">
           <button
             type="button"
@@ -563,7 +567,7 @@ export function PassengerView() {
           >
             {callBlocked
               ? '기사님이 현재 다른 운행 중이에요 (빈차 아님)'
-              : state.phase === 'COMPLETED' || state.phase === 'CANCELED'
+              : tripIsMine && (state.phase === 'COMPLETED' || state.phase === 'CANCELED')
                 ? '내 단골 기사님께 다시 호출'
                 : '내 단골 기사님 호출'}
           </button>
