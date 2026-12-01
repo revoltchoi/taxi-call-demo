@@ -19,7 +19,10 @@ export function DriverView() {
   const offerRemainingMs = offer ? offer.expiresAt - now : 0;
   const offerRatio = offer ? Math.max(0, Math.min(1, offerRemainingMs / OFFER_TIMEOUT_MS)) : 0;
   const busy = state.phase === 'MATCHED' || state.phase === 'IN_PROGRESS';
-  const offerSeconds = Math.max(0, Math.ceil(offerRemainingMs / 1000));
+  const offerSeconds = Math.min(
+    OFFER_TIMEOUT_MS / 1000,
+    Math.max(0, Math.ceil(offerRemainingMs / 1000)),
+  );
 
   return (
     <div className="flex flex-col gap-3">
